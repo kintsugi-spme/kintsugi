@@ -31,8 +31,10 @@ Un ordine mai salvato conta come non completato. Con `--limite S` (anche più vo
 (i valori di tempi.limite_completamento_sensibilita_s) il calcolo si ripete con altri limiti.
 
 Quando i due ripristini ci sono, il servizio è ripristinato quando lo sono entrambi: la riga `servizio`
-prende il più tardivo. Se il log finisce prima di confermare i 5 secondi, lo script dice
-«ripristino non avvenuto». Esce con codice 1 se i dati non tornano.
+prende il più tardivo. Se uno dei due manca la riga `servizio` dice «ripristino non avvenuto» e quale. Se il
+log finisce prima di confermare i 5 secondi, lo script dice «ripristino non avvenuto» anche per la singola
+misura. Esce con codice 1 se i dati non tornano. Con `--guasto`, `guasto.json` si legge solo se c'è `db.csv`
+(serve per il completamento): un file rotto non ferma il calcolo della sola accettazione.
 """
 
 import argparse
@@ -52,7 +54,7 @@ def istante(testo: str, cosa: str) -> float:
     """Secondi dall'epoca di un istante ISO 8601 con fuso orario (quello del client è UTC)."""
     try:
         quando = datetime.fromisoformat(testo.strip())
-    except ValueError:
+    except (ValueError, AttributeError):  # AttributeError: non è un testo (per esempio `null` in un JSON)
         raise ErroreDati(f"{cosa}: «{testo}» non è un istante ISO 8601") from None
     if quando.tzinfo is None:
         raise ErroreDati(f"{cosa}: «{testo}» non ha il fuso orario (per esempio +00:00 o Z)")
@@ -118,7 +120,8 @@ def ripristino(richieste: list[Richiesta], t_guasto: float,
 def richieste_fallite(richieste: list[Richiesta], t_guasto: float, fino_a: float) -> int:
     """Richieste fallite per il guasto: quelle inviate dal guasto al ripristino e quelle che al
     momento del guasto erano già in corso (inviate prima, finite dopo): con un SIGKILL falliscono
-    anche loro. Non dipende dalla soglia del 99%.
+    anche loro. Non dipende dalla soglia del 99%. Per il completamento la durata è il tempo fino al
+    salvataggio (infinita se mai salvato): contano anche gli ordini ricevuti prima del guasto e salvati dopo.
     """
     return sum(1 for t, ok, secondi in richieste
                if not ok and (t_guasto <= t < fino_a or t < t_guasto <= t + secondi))
@@ -159,8 +162,23 @@ def leggi_ordini(cartella: Path, sfasamento_s: float) -> list[Ordine]:
 
 
 def completamento(ordini: list[Ordine], limite_s: float) -> list[Richiesta]:
-    """Gli ordini come richieste per `ripristino`: riuscita = completato entro il limite (mai salvato: no)."""
-    return [(ricevuto, scritto is not None and scritto - ricevuto <= limite_s, 0.0) for ricevuto, scritto in ordini]
+    """Gli ordini come richieste per `ripristino`: riuscita = completato entro il limite (mai salvato: no).
+
+    La durata è il tempo fino al salvataggio (infinita se l'ordine non è mai stato salvato): serve a
+    `richieste_fallite` per contare anche gli ordini ricevuti prima del guasto e non ancora salvati.
+    """
+    return [(ricevuto, scritto is not None and scritto - ricevuto <= limite_s,
+             float("inf") if scritto is None else scritto - ricevuto) for ricevuto, scritto in ordini]
+
+
+def controlla_ordini(ordini: list[Ordine], t_guasto_nodo: float) -> None:
+    """Gli errori del completamento parlano dei suoi dati (db.csv, ts_nodo), non di quelli di `ripristino`."""
+    if not ordini:
+        raise ErroreDati("nessun ordine ricevuto: db.csv è vuoto e client.csv non ha ordini accettati")
+    if t_guasto_nodo < ordini[0][0]:
+        raise ErroreDati("ts_nodo di guasto.json è prima del primo ordine ricevuto: istante sbagliato?")
+    if t_guasto_nodo > ordini[-1][0]:
+        raise ErroreDati("ts_nodo di guasto.json è dopo l'ultimo ordine ricevuto: istante sbagliato?")
 
 
 def parametri_completamento() -> tuple[float, list[float]]:
@@ -211,6 +229,7 @@ def stampa_accettazione(richieste: list[Richiesta], t_guasto: float, secondi: in
 def stampa_completamento(ordini: list[Ordine], t_guasto_nodo: float, limite_s: float, secondi: int,
                          soglia: float) -> float | None:
     """Le righe del completamento con un limite; restituisce il fermo (secondi) o None se non c'è ripristino."""
+    controlla_ordini(ordini, t_guasto_nodo)
     richieste = completamento(ordini, limite_s)
     t_ripristino = ripristino(richieste, t_guasto_nodo, secondi, soglia)
     print(f"completamento, limite {numero(limite_s)} s (guasto sull'orologio del cluster, ts_nodo)")
@@ -248,17 +267,24 @@ def main() -> None:
         soglia = predefinito[1] if soglia is None else soglia
 
     try:
-        guasto = leggi_guasto(argomenti.cartella) if (argomenti.cartella / "guasto.json").is_file() else None
+        con_completamento = (argomenti.cartella / "db.csv").is_file()
+        guasto = None
+        # Con --guasto e senza db.csv il file guasto.json non serve: se è rotto non deve fermare l'accettazione.
+        if (argomenti.guasto is None or con_completamento) and (argomenti.cartella / "guasto.json").is_file():
+            guasto = leggi_guasto(argomenti.cartella)
         if argomenti.guasto is not None:
             t_guasto = istante(argomenti.guasto, "--guasto")
         elif guasto is not None:
             t_guasto = guasto["ts_guasto"]
         else:
             raise ErroreDati("serve --guasto, oppure guasto.json nella cartella")
+        if guasto is not None and abs(t_guasto - guasto["ts_guasto"]) > 0.001:
+            print(f"avviso: --guasto differisce di {abs(t_guasto - guasto['ts_guasto']):.3f} s da ts_guasto di "
+                  "guasto.json: l'accettazione usa --guasto, il completamento ts_nodo di guasto.json", file=sys.stderr)
         richieste = leggi_richieste(argomenti.cartella)
         t_accettazione = stampa_accettazione(richieste, t_guasto, secondi, soglia)
 
-        if (argomenti.cartella / "db.csv").is_file():
+        if con_completamento:
             if guasto is None:
                 leggi_guasto(argomenti.cartella)  # solleva l'errore: manca guasto.json
             limiti = list(argomenti.limite) if argomenti.limite else None
@@ -277,6 +303,11 @@ def main() -> None:
                 fermo_servizio = max(t_accettazione - t_guasto, fermi[principale])
                 print(f"\nservizio   fermo = {fermo_servizio:.3f} s (ripristinato quando lo sono "
                       f"accettazione e completamento, limite {numero(principale)} s)")
+            else:
+                mancano = [nome for nome, c in (("accettazione", t_accettazione),
+                                                (f"completamento con limite {numero(principale)} s", fermi[principale]))
+                           if c is None]
+                print(f"\nservizio   ripristino non avvenuto (non lo è: {' e '.join(mancano)})")
     except ErroreDati as errore:
         sys.exit(f"errore: {errore}")
 

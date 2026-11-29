@@ -17,10 +17,10 @@ Run vero, lanciato con il `run.py` della #122: V3, guasto F4 (SIGKILL al contain
 | | Previsione (capitolo «Previsioni», F4 su V3) | Run vero |
 |---|---|---|
 | Fermo dell'accettazione | 0 | **0 s**, nessuna richiesta fallita |
-| Fermo del completamento | da 10 a 36 s | **1,715 s** con il limite di 2 s; 34 ordini non completati entro 2 s |
+| Fermo del completamento | da 10 a 36 s | **1,715 s** con il limite di 2 s; 35 ordini non completati entro 2 s |
 | Ordini nella coda dei falliti | 0 | 0; tutti i 4806 ordini accettati sono nel database (`categorie.py`: «completato in tempo») |
 
-Con `--sensibilita` lo stesso run dà un fermo del completamento di **3,312 s** con il limite di 1 s (66 ordini non completati) e di **0 s** con 5 s.
+Con `--sensibilita` lo stesso run dà un fermo del completamento di **3,312 s** con il limite di 1 s (67 ordini non completati) e di **0 s** con 5 s. Gli ordini non completati comprendono anche quelli ricevuti poco prima del guasto e salvati dopo (nella prima versione non entravano, per un errore del conteggio trovato da Francesco nella revisione: erano 34 e 66).
 
 **Il confronto giusto con la previsione** (correzione di Francesco nella revisione). L'intervallo da 10 a 36 s non viene dall'esempio 3 del capitolo (database fermo 30 s, 100 ordini/s) ma dalla riga «Guasto F4 su V3»: (D₀ + R) · μ/(μ − λ) ≈ 2 · (5-18 s), cioè D₀ + R tra 5 e 18 s e un fattore μ/(μ − λ) = 2 (carico al 50 % della capacità). Nel run vero i numeri sono altri:
 
