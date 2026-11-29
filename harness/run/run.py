@@ -12,8 +12,12 @@ Crea `data/locale/<run-id>/` e, nell'ordine:
   3. avvia JMeter (harness/jmeter/carico.py): riscaldamento e riferimento sono i primi minuti del carico;
   4. inietta il guasto al minuto `run.guasto_al_minuto` del carico (harness/faults, con `--alle`: tutto si
      prepara prima e il segnale parte a quell'istante). Il minuto si conta dalla prima richiesta di JMeter.
-     Se lo script del guasto esce con un codice diverso da 0, o non scrive `guasto.json`, il run si ferma subito
-     con `stato: guasto fallito` (codice di uscita 3): senza guasto non c'è nulla da misurare;
+     Se lo script del guasto non scrive `guasto.json` (il segnale non è partito) il run si ferma subito con
+     `stato: guasto fallito` (codice di uscita 3): senza guasto non c'è nulla da misurare. Se invece `guasto.json`
+     c'è (il guasto è avvenuto) ma lo script esce con un codice diverso da 0, per esempio perché il container non è
+     ripartito entro l'attesa (back-off di Kubernetes) o il pod è stato ricreato (V4), la misura è valida: il run
+     continua e l'avviso va in `meta.json` (`avvisi`). Se il run si interrompe con un errore, lo script del guasto
+     ancora in attesa del suo istante si ferma: non deve mandare il segnale a run finito;
   5. osserva fino al ripristino più `run.osservazione_dopo_ripristino_min`, con il tetto `run.tetto_min`
      (`run.tetto_min_f6_e_w2` per F6 e per W2). Il ripristino si riconosce *durante* il run: si legge
      `jmeter.jtl` mentre JMeter lo scrive e si applica la regola di analysis/fermo.py (5 secondi di fila
@@ -29,7 +33,10 @@ Crea `data/locale/<run-id>/` e, nell'ordine:
      si calcola a fine run, con db.csv. Senza guasto il run dura `run.senza_guasti_min`;
   6. ferma JMeter, poi esporta (harness/esporta: db.csv, falliti.csv, duplicati.csv, events.csv, prometheus.csv e
      categorie.py), poi lancia analysis/fermo.py e analysis/ritmo.py e ne salva l'uscita in `fermo.txt` e
-     `ritmo.txt`. I criteri di validità (#125) si aggiungeranno qui.
+     `ritmo.txt`. Se uno dei tre esce con un codice diverso da 0 (esportazione con anomalie, fermo che non si calcola,
+     ritmo fuori tolleranza) il run è `completato con problemi` e il codice di uscita è 1. I criteri di validità
+     (#125) si aggiungeranno qui.
+
 
 Il Mac non deve andare in stop durante il run (limite del 10/11): lo script si fa tenere sveglio con `caffeinate -i`
 se c'è. Vale per V1, V2 e V3 (il reset di V4 e V5 arriva con le #129 e #130). Il ritmo di W1 e W3 e la capacità μ1
@@ -38,9 +45,11 @@ per W2 non hanno un valore predefinito: vengono dalle misure delle #127 e #128.
 
 import argparse
 import csv
+import io
 import json
 import os
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -64,7 +73,8 @@ ANTICIPO_GUASTO_S = 20  # lo script del guasto parte così presto prima del minu
 ATTESA_PRIME_RICHIESTE_S = 90
 CON_CODA = {"V3", "V5"}  # le versioni dove l'accettazione non basta: gli ordini accettati stanno nella coda `ordini`
 INTERVALLO_CONTROLLO_CODA_S = 5
-PORTA_COMANDI_JMETER = 4445
+MARGINE_LETTURA_S = 1.0  # una richiesta finita da meno di così può non essere ancora nel jtl (JMeter scrive a fine richiesta)
+LIMITE_RECORD_JTL_B = 1 << 20  # una riga del jtl più lunga è rotta: si scarta invece di aspettarne la fine
 
 # guasto -> (script in harness/faults, versioni in cui ha senso)
 GUASTI = {
@@ -90,6 +100,7 @@ class Piano:
     mu1: float | None
     run: dict  # la sezione `run` di config/parametri.yaml
     soglia_percentuale: float
+    timeout_client_s: float  # una richiesta partita da più di così è già nel jtl, riuscita o scaduta
 
     @property
     def id(self) -> str:
@@ -141,27 +152,48 @@ def quando_fermarsi(piano: Piano, ora: float, t0: float, t_ripristino: float | N
     return None
 
 
+def richieste_mature(richieste: list[Richiesta], ora: float, timeout_client_s: float) -> list[Richiesta]:
+    """Le richieste partite da abbastanza tempo da essere già nel jtl, riuscite o scadute, in ordine di invio."""
+    return sorted(r for r in richieste if r[0] <= ora - timeout_client_s - MARGINE_LETTURA_S)
+
+
+def fine_ultimo_record(dati: bytes) -> int:
+    """Indice dell'ultimo `\\n` che chiude una riga completa del CSV, o -1. Un `\\n` dentro un campo tra virgolette
+    (un `failureMessage` su più righe) non chiude niente: lì il numero di virgolette prima è dispari."""
+    fine = dati.rfind(b"\n")
+    while fine >= 0 and dati.count(b'"', 0, fine) % 2:
+        fine = dati.rfind(b"\n", 0, fine)
+    return fine
+
+
 class LettoreJtl:
-    """Legge jmeter.jtl mentre JMeter lo scrive: ogni chiamata dà le righe complete arrivate dall'ultima volta."""
+    """Legge jmeter.jtl mentre JMeter lo scrive: ogni chiamata dà le righe complete arrivate dall'ultima volta.
+
+    Si legge a byte e si decodifica solo fino all'ultima riga completa: una lettura che cade a metà di un carattere
+    UTF-8 non rompe niente, e un campo tra virgolette che va a capo resta intero (si dà a `csv.reader` il testo, non
+    le righe separate).
+    """
 
     def __init__(self, percorso: Path):
         self.percorso = percorso
         self.posizione = 0
         self.intestazione: list[str] | None = None
-        self.resto = ""
+        self.resto = b""
 
     def nuove(self) -> list[Richiesta]:
         if not self.percorso.is_file():
             return []
-        with open(self.percorso, encoding="utf-8", newline="") as f:
+        with open(self.percorso, "rb") as f:
             f.seek(self.posizione)
-            testo = self.resto + f.read()
+            dati = self.resto + f.read()
             self.posizione = f.tell()
-        completo, _, self.resto = testo.rpartition("\n")
-        if not completo and not testo.endswith("\n"):
+        fine = fine_ultimo_record(dati)
+        if fine < 0:
+            self.resto = dati if len(dati) <= LIMITE_RECORD_JTL_B else b""
             return []
+        self.resto = dati[fine + 1:]
         richieste = []
-        for campi in csv.reader(completo.splitlines()):
+        for campi in csv.reader(io.StringIO(dati[:fine + 1].decode("utf-8", errors="replace"), newline="")):
             if not campi:
                 continue
             if self.intestazione is None:
@@ -206,7 +238,7 @@ class Ambiente:
     def dormi(self, secondi: float) -> None: ...
     def reset(self, piano: Piano) -> dict: ...
     def avvia_carico(self, piano: Piano, cartella: Path): ...  # .nuove() .vivo() .ferma() .attendi()
-    def avvia_guasto(self, piano: Piano, cartella: Path, alle: float): ...  # .vivo() .attendi() (il codice di uscita)
+    def avvia_guasto(self, piano: Piano, cartella: Path, alle: float): ...  # .vivo() .attendi() (il codice di uscita) .ferma()
     def ts_guasto(self, cartella: Path) -> float | None: ...
     def ordini_in_attesa(self) -> int | None: ...  # gli ordini pronti nella coda `ordini`; None se non si riesce a saperlo
     def dopo_il_run(self, piano: Piano, cartella: Path) -> dict: ...
@@ -217,6 +249,8 @@ class Run:
         self.p, self.a, self.cartella = piano, ambiente, cartella
         self.meta: dict = {}
         self.host, self.commit = host or {}, commit or {}
+        self.guasto = None  # lo script del guasto, quando è stato lanciato
+        self.avvisi: list[str] = []  # cose che non fermano il run ma vanno lette (finiscono in meta.json)
 
     def scrivi_meta(self, **campi) -> None:
         self.meta.update(campi)
@@ -244,9 +278,21 @@ class Run:
         try:
             return self.dal_carico_in_poi(carico, inizio)
         except BaseException as errore:
-            carico.ferma()
-            self.scrivi_meta(stato="errore", motivo=f"{type(errore).__name__}: {errore}", ts_fine=come_testo(a.orologio()))
+            try:
+                carico.ferma()
+            finally:
+                guasto_fermato = self.ferma_guasto()
+            self.scrivi_meta(stato="errore", motivo=f"{type(errore).__name__}: {errore}", guasto_fermato=guasto_fermato,
+                             ts_fine=come_testo(a.orologio()))
             raise
+
+    def ferma_guasto(self) -> bool:
+        """Lo script del guasto aspetta il suo `--alle` e manda il segnale da solo: se il run si interrompe prima, deve
+        fermarsi, o il segnale partirebbe a run finito (magari durante il reset del run dopo). True se era ancora vivo."""
+        if self.guasto is None or not self.guasto.vivo():
+            return False
+        self.guasto.ferma()
+        return True
 
     def dal_carico_in_poi(self, carico, inizio: float) -> int:
         p, a = self.p, self.a
@@ -265,31 +311,47 @@ class Run:
                 a.dormi(0.5)
         self.scrivi_meta(carico_t0=come_testo(t0))
         # 4. e 5. il guasto e l'osservazione
-        t_guasto_previsto = t0 + 60 * p.run["guasto_al_minuto"] if p.guasto else None
-        guasto = None
+        t_guasto_previsto = None
         t_guasto = t_ripristino = codice_guasto = None
         motivo = None
         in_attesa = ultimo_controllo_coda = None  # gli ordini in attesa in `ordini` (V3, V5) e quando li abbiamo contati
         while motivo is None:
             a.dormi(1.0)
-            richieste += carico.nuove()
+            nuove = carico.nuove()
+            richieste += nuove
+            if nuove and min(r[0] for r in nuove) < t0:
+                # JMeter scrive una riga quando la richiesta finisce: se la prima partita è lenta (avvio a freddo dell'API)
+                # alla prima lettura ne mancava una più vecchia, e t0 (e il minuto del guasto) sarebbero in ritardo
+                t0 = min(r[0] for r in nuove)
+                self.scrivi_meta(carico_t0=come_testo(t0))
             ora = a.orologio()
-            if t_guasto_previsto is not None and guasto is None and ora >= t_guasto_previsto - ANTICIPO_GUASTO_S:
-                guasto = a.avvia_guasto(p, self.cartella, t_guasto_previsto)
+            if p.guasto and self.guasto is None:
+                t_guasto_previsto = t0 + 60 * p.run["guasto_al_minuto"]
+                if ora >= t_guasto_previsto - ANTICIPO_GUASTO_S:
+                    self.guasto = a.avvia_guasto(p, self.cartella, t_guasto_previsto)
+            guasto = self.guasto
             if guasto is not None and t_guasto is None:
                 t_guasto = a.ts_guasto(self.cartella)
                 if t_guasto is not None:
                     self.scrivi_meta(guasto_ts=come_testo(t_guasto))
             if guasto is not None and codice_guasto is None and not guasto.vivo():
-                # lo script del guasto è finito: se è uscito male, o non ha scritto guasto.json, non c'è un guasto da misurare
+                # Lo script del guasto è finito. Senza guasto.json il segnale non è partito: non c'è nulla da misurare.
+                # Con guasto.json il guasto è avvenuto, anche se lo script è uscito male (il container non è ripartito
+                # entro l'attesa, o in V4 il pod è stato ricreato): la misura è valida e il run continua.
                 codice_guasto = guasto.attendi()
                 t_guasto = t_guasto if t_guasto is not None else a.ts_guasto(self.cartella)
-                if codice_guasto != 0 or t_guasto is None:
+                if t_guasto is None:
                     motivo = "guasto fallito"
                     continue
+                if codice_guasto != 0:
+                    self.avvisi.append(f"lo script del guasto è uscito con codice {codice_guasto} dopo aver provocato il "
+                                       "guasto (guasto.json ha l'istante, il run continua): vedi guasto.txt e guasto.json")
             if t_guasto is not None and t_ripristino is None:
+                # Solo le richieste finite: quelle degli ultimi secondi che scadranno per timeout non sono ancora nel jtl,
+                # mentre quelle riuscite sì, e un fermo intermittente sembrerebbe finito.
+                mature = richieste_mature(richieste, ora, p.timeout_client_s)
                 try:
-                    t_ripristino = fermo.ripristino(sorted(richieste), t_guasto, p.run["ripristino_secondi_consecutivi"],
+                    t_ripristino = fermo.ripristino(mature, t_guasto, p.run["ripristino_secondi_consecutivi"],
                                                     p.soglia_percentuale)
                 except ErroreDati:
                     t_ripristino = None
@@ -308,6 +370,7 @@ class Run:
         # 6. si ferma il carico, si esporta e si analizza
         carico.ferma()
         carico.attendi()
+        guasto = self.guasto
         if guasto is not None and codice_guasto is None:
             codice_guasto = guasto.attendi()
         fine_carico = a.orologio()
@@ -316,20 +379,26 @@ class Run:
             fine["ordini_in_attesa"] = in_attesa  # None: non si è guardato (ripristino non avvenuto) o il broker non rispondeva
         self.scrivi_meta(fine_osservazione=fine, guasto_codice_uscita=codice_guasto)
         analisi = a.dopo_il_run(p, self.cartella)
+        con_problemi = {nome: codice for nome, codice in analisi.items() if codice != 0}
         stato = {"stato": "completato"}
         if motivo == "guasto fallito":
-            causa = f"lo script del guasto è uscito con codice {codice_guasto}" if codice_guasto != 0 else "guasto.json non c'è"
-            stato = {"stato": "guasto fallito", "motivo": f"{causa} (vedi guasto.txt)"}
-        self.scrivi_meta(analisi=analisi, ts_fine=come_testo(a.orologio()), durata_s=round(a.orologio() - inizio, 1),
-                         criteri_di_validita=None, **stato)
+            stato = {"stato": "guasto fallito", "motivo": f"lo script del guasto è uscito con codice {codice_guasto} e "
+                                                          "guasto.json non c'è (vedi guasto.txt)"}
+        elif con_problemi:
+            stato = {"stato": "completato con problemi",
+                     "motivo": "; ".join(f"{nome} è uscito con codice {codice} (vedi {nome}.txt)" for nome, codice in con_problemi.items())}
+        self.scrivi_meta(analisi=analisi, avvisi=self.avvisi, ts_fine=come_testo(a.orologio()),
+                         durata_s=round(a.orologio() - inizio, 1), criteri_di_validita=None, **stato)
         if motivo == "guasto fallito":
             return 3
-        return 0 if analisi.get("esportazione") == 0 else 1
+        return 1 if con_problemi else 0
 
 
 class AmbienteReale(Ambiente):
-    def __init__(self, contesto: str = "kind-kintsugi", ingresso: str = "http://localhost:8080"):
+    def __init__(self, contesto: str = "kind-kintsugi", ingresso: str = "http://localhost:8080", *,
+                 tempo_massimo_kubectl_s: float):
         self.contesto, self.ingresso = contesto, ingresso
+        self.tempo_massimo_kubectl_s = tempo_massimo_kubectl_s  # per i comandi che il run lancia da solo (la coda)
 
     def orologio(self) -> float:
         return time.time()
@@ -337,8 +406,11 @@ class AmbienteReale(Ambiente):
     def dormi(self, secondi: float) -> None:
         time.sleep(secondi)
 
-    def kubectl(self, parametri: list[str]) -> str:
-        return subprocess.run(["kubectl", "--context", self.contesto, *parametri], check=True, capture_output=True, text=True).stdout
+    def kubectl(self, parametri: list[str], tempo_massimo_s: float | None = None) -> str:
+        """Con `tempo_massimo_s` un comando appeso (broker che non risponde) ferma quel controllo e non il run. Il reset
+        no: i suoi `rollout status` hanno già il loro `--timeout`, più lungo."""
+        return subprocess.run(["kubectl", "--context", self.contesto, *parametri], check=True, capture_output=True,
+                              text=True, timeout=tempo_massimo_s).stdout
 
     def reset(self, piano: Piano) -> dict:
         parametri = leggi_parametri()
@@ -346,13 +418,15 @@ class AmbienteReale(Ambiente):
         return r.esegui()
 
     def avvia_carico(self, piano: Piano, cartella: Path):
-        argomenti = [sys.executable, str(RADICE / "harness/jmeter/carico.py"), "--uscita", str(cartella / "client.csv")]
+        porta = porta_udp_libera()  # JMeter ascolta Shutdown e StopTestNow solo qui: non un altro JMeter rimasto acceso
+        argomenti = [sys.executable, str(RADICE / "harness/jmeter/carico.py"), "--uscita", str(cartella / "client.csv"),
+                     "--porta-comandi", str(porta)]
         if piano.carico == "W2":
             argomenti += ["--profilo", "w2", "--mu1", f"{piano.mu1:g}"]
         else:
             argomenti += ["--profilo", "costante", "--ritmo", f"{piano.ritmo:g}", "--durata",
                           f"{piano.tetto_s if piano.guasto else 60 * piano.run['senza_guasti_min']:g}"]
-        return CaricoReale(argomenti, cartella)
+        return CaricoReale(argomenti, cartella, porta)
 
     def avvia_guasto(self, piano: Piano, cartella: Path, alle: float):
         script = GUASTI[piano.guasto][0]
@@ -370,7 +444,7 @@ class AmbienteReale(Ambiente):
 
     def ordini_in_attesa(self) -> int | None:
         try:
-            return esporta.elenco_code(self.kubectl(esporta.COMANDO_CODE)).get("ordini", (None, None))[0]
+            return esporta.elenco_code(self.kubectl(esporta.COMANDO_CODE, self.tempo_massimo_kubectl_s)).get("ordini", (None, None))[0]
         except (subprocess.SubprocessError, OSError):
             return None
 
@@ -387,27 +461,68 @@ class AmbienteReale(Ambiente):
         return esito
 
 
+def porta_udp_libera() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
 class ProcessoReale:
+    """Uno script lanciato dal run, in una sessione sua: lo script può lanciare altri processi (JMeter, le shell nei
+    nodi) e `termina` li ferma tutti. `terminate()` fermerebbe solo lo script e lascerebbe JMeter acceso a mandare ordini."""
+
     def __init__(self, argomenti: list[str], uscita: Path):
         self.f = open(uscita, "w", encoding="utf-8")
-        self.p = subprocess.Popen(argomenti, stdout=self.f, stderr=subprocess.STDOUT)
+        self.p = subprocess.Popen(argomenti, stdout=self.f, stderr=subprocess.STDOUT, start_new_session=True)
 
     def vivo(self) -> bool:
         return self.p.poll() is None
+
+    def gruppo_vivo(self) -> bool:
+        """C'è ancora un processo del gruppo (anche se lo script è già uscito)."""
+        self.p.poll()  # lo script che è uscito non resti uno zombie, che conterebbe come vivo
+        try:
+            os.killpg(self.p.pid, 0)
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            return True
+        return True
+
+    def termina(self, attesa_s: float = 5.0) -> None:
+        """SIGTERM a tutto il gruppo, poi SIGKILL a chi resta dopo `attesa_s`."""
+        for segnale, attesa in ((signal.SIGTERM, attesa_s), (signal.SIGKILL, 2.0)):
+            try:
+                os.killpg(self.p.pid, segnale)
+            except ProcessLookupError:
+                break
+            scadenza = time.monotonic() + attesa
+            while self.gruppo_vivo() and time.monotonic() < scadenza:
+                time.sleep(0.05)
+            if not self.gruppo_vivo():
+                break
+        self.f.close()
+
+    def ferma(self) -> None:
+        self.termina()
 
     def attendi(self, secondi: float = 180) -> int | None:
         try:
             codice = self.p.wait(timeout=secondi)
         except subprocess.TimeoutExpired:
-            self.p.terminate()
+            self.termina()
             codice = None
         self.f.close()
         return codice
 
 
 class CaricoReale(ProcessoReale):
-    def __init__(self, argomenti: list[str], cartella: Path):
+    # i comandi a JMeter e quanto aspettare dopo ciascuno
+    COMANDI = ((b"Shutdown", 4.0), (b"StopTestNow", 10.0))
+
+    def __init__(self, argomenti: list[str], cartella: Path, porta_comandi: int):
         super().__init__(argomenti, cartella / "carico.txt")
+        self.porta = porta_comandi
         self.lettore = LettoreJtl(cartella / "jmeter.jtl")
 
     def nuove(self) -> list[Richiesta]:
@@ -417,19 +532,20 @@ class CaricoReale(ProcessoReale):
         """Niente nuovi arrivi (`Shutdown`), si lasciano finire le richieste in volo; poi `StopTestNow`.
 
         Dopo `Shutdown` il processo di JMeter resta acceso a lungo (provato: oltre 2 minuti): `StopTestNow` lo
-        chiude in un secondo e i risultati restano scritti.
+        chiude in un secondo e i risultati restano scritti. I comandi vanno alla porta scelta da questo run. Se non
+        bastano, o se `carico.py` è già morto e JMeter no, si ferma tutto il gruppo di processi.
         """
-        if not self.vivo():
-            return
-        for comando, attesa_s in ((b"Shutdown", 4.0), (b"StopTestNow", 10.0)):
-            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-                s.sendto(comando, ("127.0.0.1", PORTA_COMANDI_JMETER))
-            scadenza = time.monotonic() + attesa_s
-            while self.vivo() and time.monotonic() < scadenza:
-                time.sleep(0.2)
-            if not self.vivo():
-                return
-        self.p.terminate()
+        if self.vivo():
+            for comando, attesa_s in self.COMANDI:
+                with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                    s.sendto(comando, ("127.0.0.1", self.porta))
+                scadenza = time.monotonic() + attesa_s
+                while self.vivo() and time.monotonic() < scadenza:
+                    time.sleep(0.2)
+                if not self.vivo():
+                    break
+        if self.gruppo_vivo():
+            self.termina()
 
 
 def leggi_parametri() -> dict:
@@ -458,7 +574,8 @@ def main() -> None:
     a = parser.parse_args()
     parametri = leggi_parametri()
     piano = Piano(a.versione, a.carico, a.guasto, a.ripetizione, a.ritmo, a.mu1, parametri["run"],
-                  float(parametri["tempi"]["soglia_secondo_disponibile_percentuale"]))
+                  float(parametri["tempi"]["soglia_secondo_disponibile_percentuale"]),
+                  float(parametri["tempi"]["timeout_client_s"]))
     try:
         controlla_piano(piano)
     except ErroreRun as errore:
@@ -466,11 +583,14 @@ def main() -> None:
     cartella = RADICE / "data" / a.ambiente / id_del_run(piano, datetime.now(timezone.utc))
     if shutil.which("caffeinate"):  # il Mac non va in stop finché questo processo è vivo (limite del 10/11)
         subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())])
-    run = Run(piano, AmbienteReale(a.contesto), cartella, info_host(), info_commit())
+    ambiente = AmbienteReale(a.contesto, tempo_massimo_kubectl_s=float(parametri["run"]["tempo_massimo_kubectl_s"]))
+    run = Run(piano, ambiente, cartella, info_host(), info_commit())
     codice = run.esegui()
     stato = run.meta.get("stato")
     print(f"run {cartella.name}: {stato}" + (f" ({run.meta.get('motivo')})" if run.meta.get("motivo") else "")
           + f"; file in {cartella}")
+    for avviso in run.meta.get("avvisi", []):
+        print(f"avviso: {avviso}")
     sys.exit(codice)
 
 

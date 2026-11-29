@@ -258,6 +258,18 @@ def come_testo(secondi_epoca: float) -> str:
     return datetime.fromtimestamp(secondi_epoca, timezone.utc).isoformat(timespec="milliseconds")
 
 
+def istante_con_fuso(testo: str, cosa: str = "--alle") -> float:
+    """Secondi dall'epoca di un istante ISO 8601 con fuso orario. Senza fuso si leggerebbe come ora locale del
+    computer (un'ora di scarto sul Mac in inverno): si rifiuta, come fa `fermo.istante` in analysis/."""
+    try:
+        quando = datetime.fromisoformat(testo.strip())
+    except ValueError:
+        raise ErroreGuasto(f"{cosa}: «{testo}» non è un istante ISO 8601") from None
+    if quando.tzinfo is None:
+        raise ErroreGuasto(f"{cosa}: «{testo}» non ha il fuso orario (per esempio +00:00 o Z)")
+    return quando.timestamp()
+
+
 def resoconto_del_kill(guasto: Guasto, bersagli: list[dict], istanti: list[dict]) -> dict:
     """La prima parte di guasto.json, scritta subito dopo il kill. `istanti`: uno per comando, in ordine."""
     prima, dopo = istanti[0]["prima"], istanti[-1]["dopo"]
@@ -334,7 +346,7 @@ def main() -> None:
     parser.add_argument("--pod", default=None, help="nome del pod da colpire (predefinito: il primo; non con F2)")
     parser.add_argument("--contesto", default="kind-kintsugi", help="contesto di kubectl")
     parser.add_argument("--alle", default=None,
-                        help="istante del guasto (ISO 8601 con fuso orario, orologio del computer): si prepara tutto "
+                        help="istante del guasto (ISO 8601, con il fuso orario: senza si esce con un errore; orologio del computer): si prepara tutto "
                              "e il segnale parte a quell'istante; senza, parte subito")
     parser.add_argument("--attesa", type=float, default=120,
                         help="secondi di attesa del riavvio di ogni container prima di dare errore")
@@ -354,7 +366,7 @@ def main() -> None:
         file.write_text(json.dumps(dati, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
     try:
-        alle = datetime.fromisoformat(argomenti.alle).timestamp() if argomenti.alle else None
+        alle = istante_con_fuso(argomenti.alle) if argomenti.alle else None
         risultato = provoca(kubectl, ShellNelNodo, guasto, argomenti.pod, argomenti.attesa, scrivi, alle=alle)
     except FileNotFoundError as errore:
         sys.exit(f"errore: programma non trovato: {errore.filename} (servono docker e kubectl)")

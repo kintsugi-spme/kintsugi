@@ -7,6 +7,10 @@ al ritmo chiesto, con il guasto come finestra di richieste fallite. Il run vero 
 """
 
 import json
+import os
+import socket
+import sys
+import time
 from datetime import datetime, timezone
 
 import pytest
@@ -19,7 +23,7 @@ RUN = {"riscaldamento_min": 1, "riferimento_min": 1, "guasto_al_minuto": 2, "oss
 
 
 def piano(guasto="F1", carico="W1", versione="V2"):
-    return run.Piano(versione, carico, guasto, 1, 20.0 if carico != "W2" else None, 20.0 if carico == "W2" else None, RUN, 99.0)
+    return run.Piano(versione, carico, guasto, 1, 20.0 if carico != "W2" else None, 20.0 if carico == "W2" else None, RUN, 99.0, 2.0)
 
 
 class FintoCarico:
@@ -27,21 +31,37 @@ class FintoCarico:
         self.amb, self.ritmo = amb, ritmo
         self.primo = amb.t + ritardo_avvio  # JMeter parte con un po' di ritardo
         self.durata_propria = durata_propria
-        self.consegnate = 0
+        self.generate = 0
+        self.in_volo: list[tuple[float, tuple]] = []  # (quando la riga arriva nel jtl, riga)
         self.fermato = False
 
+    def esito(self, k, ts):
+        """(riuscita, durata) della richiesta numero k, partita a `ts`: JMeter ne scrive la riga alla fine."""
+        a, g = self.amb, self.amb.guasto_alle
+        if k == 0 and a.prima_lenta:
+            return True, a.prima_lenta  # avvio a freddo dell'API: la prima richiesta finisce dopo le altre
+        if g is not None and a.intermittente:
+            # fermo completo per 4,3 s, 4 s buoni, poi una copia che va e viene (una richiesta su due scade per timeout)
+            # fino a 12 s dal guasto: le richieste scadute arrivano nel jtl 2 s dopo la partenza
+            if 0 <= ts - g < 4.3 or (8.3 <= ts - g < 12 and k % 2 == 0):
+                return False, 2.0
+            return True, 0.05
+        guasto = g is not None and g <= ts < g + a.durata_guasto
+        return (not guasto), 0.05
+
     def nuove(self):
-        righe = []
         while True:
-            ts = self.primo + self.consegnate / self.ritmo
+            ts = self.primo + self.generate / self.ritmo
             if ts + 0.05 > self.amb.t:
                 break
             if self.durata_propria is not None and ts > self.primo + self.durata_propria:
                 break
-            guasto = self.amb.guasto_alle is not None and self.amb.guasto_alle <= ts < self.amb.guasto_alle + self.amb.durata_guasto
-            righe.append((ts, not guasto, 0.05))
-            self.consegnate += 1
-        return righe if not self.fermato else []
+            riuscita, durata = self.esito(self.generate, ts)
+            self.in_volo.append((ts + durata, (ts, riuscita, durata)))
+            self.generate += 1
+        pronte = sorted(r for r in self.in_volo if r[0] <= self.amb.t)
+        self.in_volo = [r for r in self.in_volo if r[0] > self.amb.t]
+        return [riga for _, riga in pronte] if not self.fermato else []
 
     def vivo(self):
         if self.fermato:
@@ -61,11 +81,15 @@ class FintoGuasto:
 
     def __init__(self, amb, codice=0):
         self.amb, self.codice = amb, codice
+        self.fermato = False
 
     def vivo(self):
-        if self.codice != 0:
+        if self.fermato or self.codice != 0:
             return False  # si è fermato subito (per esempio non ha trovato il PID)
         return self.amb.t < self.amb.guasto_alle + 1
+
+    def ferma(self):
+        self.fermato = True
 
     def attendi(self):
         return self.codice
@@ -73,7 +97,8 @@ class FintoGuasto:
 
 class Finto(run.Ambiente):
     def __init__(self, esito_reset=None, durata_guasto=4.3, carico_che_non_parte=False, durata_propria=None,
-                 codice_guasto=0, guasto_senza_json=False, coda_vuota_dopo=None, broker_muto=False, json_subito=False):
+                 codice_guasto=0, guasto_senza_json=False, coda_vuota_dopo=None, broker_muto=False, json_subito=False,
+                 prima_lenta=None, intermittente=False, analisi=None):
         self.t = INIZIO
         self.esito_reset = esito_reset or {"durata_s": 12.0, "problemi": []}
         self.durata_guasto = durata_guasto
@@ -83,6 +108,10 @@ class Finto(run.Ambiente):
         self.coda_vuota_dopo = coda_vuota_dopo  # secondi dopo il guasto in cui l'arretrato di `ordini` è smaltito (None: nessun ordine in attesa)
         self.broker_muto = broker_muto
         self.json_subito = json_subito  # guasto.json c'è prima del guasto, come se lo script l'avesse scritto e poi fosse uscito male
+        self.prima_lenta = prima_lenta  # la prima richiesta finisce dopo tanti secondi
+        self.intermittente = intermittente
+        self.analisi = analisi or {"esportazione": 0, "fermo": 0, "ritmo": 0}  # i codici di uscita di esportazione, fermo e ritmo
+        self.processo_guasto = None
         self.controlli_coda: list[float] = []  # quando è stata guardata la coda
         self.guasto_alle = None
         self.guasto_avviato_a = None
@@ -113,7 +142,8 @@ class Finto(run.Ambiente):
         self.chiamate.append("guasto")
         self.guasto_avviato_a = self.t
         self.guasto_alle = alle
-        return FintoGuasto(self, self.codice_guasto)
+        self.processo_guasto = FintoGuasto(self, self.codice_guasto)
+        return self.processo_guasto
 
     def ts_guasto(self, cartella):
         if self.guasto_senza_json:
@@ -132,7 +162,7 @@ class Finto(run.Ambiente):
 
     def dopo_il_run(self, piano, cartella):
         self.chiamate.append("analisi")
-        return {"esportazione": 0, "fermo": 0, "ritmo": 0}
+        return dict(self.analisi)
 
 
 def esegui(tmp_path, amb, p=None, **opzioni):
@@ -224,6 +254,22 @@ def test_un_errore_a_meta_ferma_comunque_il_carico(tmp_path):
     assert amb.carico.fermato  # JMeter non resta acceso
     meta = json.loads(next((tmp_path / "data").rglob("meta.json")).read_text())
     assert meta["stato"] == "errore" and "illeggibile" in meta["motivo"]
+    # e nemmeno lo script del guasto, lanciato per t0 + 120 s: non deve mandare il segnale a run finito
+    assert amb.processo_guasto.fermato and meta["guasto_fermato"] is True
+
+
+def test_un_errore_prima_del_guasto_non_ha_niente_da_fermare(tmp_path):
+    class Rotto(Finto):
+        def avvia_carico(self, piano, cartella):
+            c = super().avvia_carico(piano, cartella)
+            c.nuove = lambda: (_ for _ in ()).throw(RuntimeError("jtl illeggibile"))
+            return c
+
+    amb = Rotto()
+    with pytest.raises(RuntimeError):
+        esegui(tmp_path, amb)
+    meta = json.loads(next((tmp_path / "data").rglob("meta.json")).read_text())
+    assert amb.processo_guasto is None and meta["guasto_fermato"] is False
 
 
 def test_meta_ha_commit_computer_configurazione_e_parametri(tmp_path):
@@ -241,8 +287,8 @@ def test_meta_ha_commit_computer_configurazione_e_parametri(tmp_path):
     (piano(guasto="F2", versione="V2"), "non si fa su V2"),
     (piano(guasto="F7", versione="V3"), "non si fa su V3"),
     (piano(versione="V4A"), "V1, V2 e V3"),
-    (run.Piano("V2", "W1", "F1", 1, None, None, RUN, 99), "vuole --ritmo"),
-    (run.Piano("V3", "W2", None, 1, None, None, RUN, 99), "vuole --mu1"),
+    (run.Piano("V2", "W1", "F1", 1, None, None, RUN, 99, 2.0), "vuole --ritmo"),
+    (run.Piano("V3", "W2", None, 1, None, None, RUN, 99, 2.0), "vuole --mu1"),
 ])
 def test_un_piano_che_non_ha_senso_e_rifiutato(p, motivo):
     with pytest.raises(run.ErroreRun):
@@ -371,23 +417,30 @@ def test_se_lo_script_del_guasto_esce_male_il_run_non_e_completato(tmp_path):
     codice, _, meta = esegui(tmp_path, amb)
     assert codice == 3
     assert meta["stato"] == "guasto fallito" and "codice 1" in meta["motivo"] and "guasto.txt" in meta["motivo"]
+    assert "guasto.json non c'è" in meta["motivo"]
     assert meta["guasto_codice_uscita"] == 1
     assert meta["fine_osservazione"]["motivo"] == "guasto fallito"
     assert amb.fermato_alle - amb.carico.primo < 120  # non si aspetta il tetto di 10 minuti
     assert amb.chiamate[-1] == "analisi"  # i dati si esportano lo stesso, per capire cosa è successo
 
 
-def test_il_codice_di_uscita_conta_anche_se_guasto_json_c_e(tmp_path):
+def test_uno_script_che_esce_male_dopo_il_guasto_non_butta_via_la_misura(tmp_path):
+    # il kill è avvenuto (guasto.json ha l'istante) ma il container non è ripartito nello stesso pod, per esempio
+    # in back-off, o in V4 dove il pod è ricreato: arresto.py esce con 1 e la misura è valida
     amb = Finto(codice_guasto=1, json_subito=True)
     codice, _, meta = esegui(tmp_path, amb)
-    assert codice == 3 and meta["stato"] == "guasto fallito" and "codice 1" in meta["motivo"]
+    assert codice == 0 and meta["stato"] == "completato"
+    assert meta["guasto_codice_uscita"] == 1
+    assert len(meta["avvisi"]) == 1 and "codice 1" in meta["avvisi"][0] and "guasto.txt" in meta["avvisi"][0]
+    assert "ripristino_accettazione" in meta  # il run è continuato fino al ripristino
+    assert meta["fine_osservazione"]["motivo"] == "ripristino più osservazione"
 
 
 def test_uno_script_che_esce_bene_ma_senza_guasto_json_e_un_guasto_fallito(tmp_path):
     amb = Finto(guasto_senza_json=True)
     codice, _, meta = esegui(tmp_path, amb)
     assert codice == 3 and meta["stato"] == "guasto fallito" and "guasto.json non c'è" in meta["motivo"]
-    assert meta["guasto_codice_uscita"] == 0
+    assert meta["guasto_codice_uscita"] == 0 and meta["avvisi"] == []
 
 
 def test_un_guasto_riuscito_salva_il_codice_di_uscita(tmp_path):
@@ -406,21 +459,225 @@ def test_un_processo_reale_che_esce_male_da_il_suo_codice(tmp_path):
 def test_gli_ordini_in_attesa_sono_i_pronti_non_quelli_in_lavorazione():
     # con il carico acceso ci sono sempre ordini in lavorazione: la coda «vuota» del tutto non arriva (visto in un run vero)
     class Broker(run.AmbienteReale):
-        def kubectl(self, parametri):
+        def kubectl(self, parametri, tempo_massimo_s=None):
             return "Timeout: 60.0 seconds ...\nname\tmessages_ready\tmessages_unacknowledged\nordini\t0\t3\nordini.falliti\t7\t0\n"
 
-    assert Broker().ordini_in_attesa() == 0
+    assert Broker(tempo_massimo_kubectl_s=7).ordini_in_attesa() == 0
 
     class SenzaCoda(run.AmbienteReale):
-        def kubectl(self, parametri):
+        def kubectl(self, parametri, tempo_massimo_s=None):
             return "name\tmessages_ready\tmessages_unacknowledged\n"
 
-    assert SenzaCoda().ordini_in_attesa() is None  # la coda non c'è nell'elenco: non si sa
+    assert SenzaCoda(tempo_massimo_kubectl_s=7).ordini_in_attesa() is None  # la coda non c'è nell'elenco: non si sa
 
 
 def test_un_kubectl_che_fallisce_vuol_dire_non_so():
     class Rotto(run.AmbienteReale):
-        def kubectl(self, parametri):
+        def kubectl(self, parametri, tempo_massimo_s=None):
             raise run.subprocess.CalledProcessError(1, "kubectl")
 
-    assert Rotto().ordini_in_attesa() is None
+    assert Rotto(tempo_massimo_kubectl_s=7).ordini_in_attesa() is None
+
+
+# --- seconda revisione della #148 ---
+
+def test_se_la_prima_richiesta_e_lenta_il_guasto_resta_al_minuto_2_dalla_prima_partita(tmp_path):
+    # la prima richiesta finisce 2 s dopo (avvio a freddo): alla prima lettura non c'è, e t0 sarebbe in ritardo di 0,05 s
+    amb = Finto(prima_lenta=2.0)
+    _, _, meta = esegui(tmp_path, amb)
+    assert datetime.fromisoformat(meta["carico_t0"]).timestamp() == pytest.approx(amb.carico.primo, abs=0.001)
+    assert amb.guasto_alle == pytest.approx(amb.carico.primo + 120, abs=0.001)
+
+
+def test_il_ripristino_non_si_dichiara_con_le_richieste_che_stanno_ancora_per_scadere(tmp_path):
+    # Dopo il fermo di 4,3 s il servizio torna per 4 s e poi una copia va e viene fino a 12 s dal guasto. Le richieste
+    # scadute arrivano nel jtl 2 s dopo; quelle riuscite subito: guardando tutto quello che c'è, a 9,3 s sembrerebbe
+    # che i 5 secondi buoni (da 4,3) ci siano. Il ripristino vero è a 12 s.
+    amb = Finto(intermittente=True)
+    _, _, meta = esegui(tmp_path, amb)
+    ripristino = datetime.fromisoformat(meta["ripristino_accettazione"]).timestamp()
+    assert ripristino == pytest.approx(amb.guasto_alle + 12.0, abs=0.1)
+
+
+def test_le_richieste_mature_sono_quelle_partite_prima_del_timeout_e_di_un_margine():
+    ora = 1000.0
+    tutte = [(990.0, True, 0.05), (997.0, True, 0.05), (996.0, False, 2.0), (998.5, True, 0.05), (999.9, False, 2.0)]
+    # timeout 2 s e margine 1 s: contano solo quelle partite fino a 997 s, in ordine
+    assert run.richieste_mature(tutte, ora, 2.0) == [(990.0, True, 0.05), (996.0, False, 2.0), (997.0, True, 0.05)]
+
+
+def test_se_fermo_o_ritmo_escono_male_il_run_non_e_completato(tmp_path):
+    amb = Finto(analisi={"esportazione": 0, "fermo": 0, "ritmo": 1})
+    codice, _, meta = esegui(tmp_path, amb)
+    assert codice == 1 and meta["stato"] == "completato con problemi"
+    assert "ritmo è uscito con codice 1" in meta["motivo"] and "ritmo.txt" in meta["motivo"]
+    assert "esportazione" not in meta["motivo"] and "fermo" not in meta["motivo"]
+    amb = Finto(analisi={"esportazione": 0, "fermo": 1, "ritmo": 0})
+    codice, _, meta = esegui(tmp_path / "altro", amb)
+    assert codice == 1 and "fermo è uscito con codice 1" in meta["motivo"]
+    amb = Finto(analisi={"esportazione": 1, "fermo": 0, "ritmo": 0})
+    codice, _, meta = esegui(tmp_path / "terzo", amb)
+    assert codice == 1 and "esportazione" in meta["motivo"]
+
+
+def test_con_tutte_le_analisi_a_posto_il_run_e_completato(tmp_path):
+    codice, _, meta = esegui(tmp_path, Finto())
+    assert codice == 0 and meta["stato"] == "completato" and "motivo" not in meta
+
+
+# --- il lettore del jtl con righe su più linee e byte spezzati ---
+
+JTL_INTESTAZIONE = "timeStamp,elapsed,label,responseCode,responseMessage,failureMessage,success,id\n"
+JTL_RIGHE = [
+    '1795770000500,52,POST /ordini,201,Created,,true,a\n',
+    '1795770000600,30,POST /ordini,500,"Internal, Error","Test failed:\nrisposta con è e à, e ""virgolette""\nsu tre righe",false,b\n',
+    '1795770000700,40,POST /ordini,201,Created,,true,c\n',
+]
+JTL_ATTESE = [(1795770000.5, True, 0.052), (1795770000.6, False, 0.03), (1795770000.7, True, 0.04)]
+
+
+# Le colonne si trovano per nome: il campo su più linee può stare prima di quelli che servono (qui `failureMessage` è
+# la prima), e allora una riga spezzata a metà perde timeStamp, elapsed e responseCode.
+JTL_FORMATI = [
+    (JTL_INTESTAZIONE, JTL_RIGHE, JTL_ATTESE),
+    ("failureMessage,timeStamp,elapsed,label,responseCode,success,id\n",
+     ['"Test failed:\nè ""x""\nsu tre righe",1795770000500,52,POST /ordini,500,false,a\n',
+      ",1795770000600,30,POST /ordini,201,true,b\n",
+      '"un\nè",1795770000700,40,POST /ordini,500,false,c\n'],
+     [(1795770000.5, False, 0.052), (1795770000.6, True, 0.03), (1795770000.7, False, 0.04)]),
+]
+
+
+@pytest.mark.parametrize("intestazione, righe, attese", JTL_FORMATI)
+def test_un_campo_su_piu_linee_non_spezza_la_riga(tmp_path, intestazione, righe, attese):
+    jtl = tmp_path / "jmeter.jtl"
+    jtl.write_text(intestazione + "".join(righe), encoding="utf-8")
+    assert run.LettoreJtl(jtl).nuove() == attese
+
+
+@pytest.mark.parametrize("intestazione, righe, attese", JTL_FORMATI)
+def test_una_lettura_a_meta_di_una_riga_o_di_un_carattere_non_perde_ne_duplica_niente(tmp_path, intestazione, righe, attese):
+    # JMeter scrive e noi leggiamo: ogni posizione in cui la lettura può cadere, anche dentro il campo su più linee
+    # e dentro «è» e «à» (due byte UTF-8), deve dare le stesse richieste, una volta sola
+    dati = (intestazione + "".join(righe)).encode("utf-8")
+    for taglio in range(len(dati) + 1):
+        jtl = tmp_path / f"jmeter-{taglio}.jtl"
+        lettore = run.LettoreJtl(jtl)
+        jtl.write_bytes(dati[:taglio])
+        trovate = lettore.nuove()
+        with open(jtl, "ab") as f:
+            f.write(dati[taglio:])
+        trovate += lettore.nuove()
+        assert trovate == attese, f"lettura tagliata al byte {taglio}"
+
+
+def test_una_riga_rotta_con_una_virgoletta_sola_non_blocca_il_lettore_per_sempre(tmp_path, monkeypatch):
+    monkeypatch.setattr(run, "LIMITE_RECORD_JTL_B", 200)
+    jtl = tmp_path / "jmeter.jtl"
+    lettore = run.LettoreJtl(jtl)
+    jtl.write_text(JTL_INTESTAZIONE + JTL_RIGHE[0] + '1795770000550,1,POST /ordini,500,"mai chiusa\n', encoding="utf-8")
+    assert lettore.nuove() == [JTL_ATTESE[0]]
+    with open(jtl, "a", encoding="utf-8") as f:
+        f.write("x" * 300 + "\n")  # la riga rotta non si chiude: oltre il limite si scarta
+    assert lettore.nuove() == []
+    with open(jtl, "a", encoding="utf-8") as f:
+        f.write(JTL_RIGHE[2])
+    assert lettore.nuove() == [JTL_ATTESE[2]]
+
+
+# --- i processi veri: il gruppo, la porta, il tempo massimo di kubectl ---
+
+def aspetta(condizione, secondi=10.0):
+    scadenza = time.monotonic() + secondi
+    while not condizione() and time.monotonic() < scadenza:
+        time.sleep(0.05)
+    return condizione()
+
+
+def vivo(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def script_con_figlio(tmp_path):
+    """Uno «script» come carico.py: lancia un figlio (come JMeter) e ne scrive il PID."""
+    return ["-c", "import subprocess, sys, time; f = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)']); "
+                  "open(sys.argv[1], 'w').write(str(f.pid)); time.sleep(120)", str(tmp_path / "figlio.pid")]
+
+
+def test_terminare_un_processo_ferma_anche_i_suoi_figli(tmp_path):
+    processo = run.ProcessoReale([sys.executable, *script_con_figlio(tmp_path)], tmp_path / "guasto.txt")
+    assert aspetta(lambda: (tmp_path / "figlio.pid").exists() and (tmp_path / "figlio.pid").read_text() != "")
+    figlio = int((tmp_path / "figlio.pid").read_text())
+    assert vivo(figlio)
+    processo.termina(attesa_s=3)
+    assert not processo.vivo() and aspetta(lambda: not vivo(figlio), 5)  # con terminate() il figlio restava acceso
+
+
+def test_se_i_comandi_a_jmeter_non_arrivano_si_ferma_tutto_il_gruppo(tmp_path, monkeypatch):
+    # come nella prova di Francesco: un carico.py finto con un figlio e una porta su cui non ascolta nessuno
+    monkeypatch.setattr(run.CaricoReale, "COMANDI", ((b"Shutdown", 0.2), (b"StopTestNow", 0.2)))
+    carico = run.CaricoReale([sys.executable, *script_con_figlio(tmp_path)], tmp_path, run.porta_udp_libera())
+    assert aspetta(lambda: (tmp_path / "figlio.pid").exists() and (tmp_path / "figlio.pid").read_text() != "")
+    figlio = int((tmp_path / "figlio.pid").read_text())
+    inizio = time.monotonic()
+    carico.ferma()
+    assert time.monotonic() - inizio < 8
+    assert not carico.vivo() and aspetta(lambda: not vivo(figlio), 5)
+
+
+def test_se_carico_py_e_morto_e_jmeter_no_si_ferma_lo_stesso(tmp_path, monkeypatch):
+    # carico.py esce (per esempio ucciso) e il suo figlio, JMeter, resta: il gruppo è ancora vivo
+    monkeypatch.setattr(run.CaricoReale, "COMANDI", ((b"Shutdown", 0.2), (b"StopTestNow", 0.2)))
+    script = ["-c", "import subprocess, sys; f = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)']); "
+                    "open(sys.argv[1], 'w').write(str(f.pid))", str(tmp_path / "figlio.pid")]
+    carico = run.CaricoReale([sys.executable, *script], tmp_path, run.porta_udp_libera())
+    assert aspetta(lambda: not carico.vivo())
+    figlio = int((tmp_path / "figlio.pid").read_text())
+    assert vivo(figlio) and carico.gruppo_vivo()
+    carico.ferma()
+    assert aspetta(lambda: not vivo(figlio), 5)
+
+
+def test_i_comandi_vanno_alla_porta_scelta_dal_run(tmp_path, monkeypatch):
+    # un JMeter finto che ascolta solo sulla porta del run: Shutdown basta, senza dover uccidere niente
+    porta = run.porta_udp_libera()
+    script = ["-c", "import socket, sys\ns = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)\n"
+                    "s.bind(('127.0.0.1', int(sys.argv[1])))\nopen(sys.argv[2], 'w').write('pronto')\n"
+                    "dato, _ = s.recvfrom(100)\nsys.exit(0 if dato == b'Shutdown' else 5)", str(porta), str(tmp_path / "pronto")]
+    carico = run.CaricoReale([sys.executable, *script], tmp_path, porta)
+    assert aspetta(lambda: (tmp_path / "pronto").exists())
+    carico.ferma()
+    assert carico.attendi(5) == 0  # ha ricevuto `Shutdown` e basta
+
+
+def test_la_porta_dei_comandi_e_una_porta_libera_diversa_a_ogni_volta():
+    porte = {run.porta_udp_libera() for _ in range(3)}
+    assert all(1024 < p < 65536 for p in porte)
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.bind(("127.0.0.1", porte.pop()))  # è davvero libera
+
+
+def test_il_controllo_della_coda_ha_un_tempo_massimo_e_il_reset_no(monkeypatch):
+    chiamate = []
+
+    def finto_run(comando, **opzioni):
+        chiamate.append(opzioni.get("timeout", "mancante"))
+        return run.subprocess.CompletedProcess(comando, 0, stdout="name\tmessages_ready\tmessages_unacknowledged\nordini\t4\t1\n", stderr="")
+
+    monkeypatch.setattr(run.subprocess, "run", finto_run)
+    ambiente = run.AmbienteReale(tempo_massimo_kubectl_s=9)
+    assert ambiente.ordini_in_attesa() == 4 and chiamate == [9]
+    ambiente.kubectl(["rollout", "status", "deployment/api", "--timeout=180s"])  # come il reset: ha già il suo --timeout
+    assert chiamate == [9, None]
+
+
+def test_un_kubectl_appeso_vuol_dire_non_so(monkeypatch):
+    def appeso(comando, **opzioni):
+        raise run.subprocess.TimeoutExpired(comando, opzioni["timeout"])
+
+    monkeypatch.setattr(run.subprocess, "run", appeso)
+    assert run.AmbienteReale(tempo_massimo_kubectl_s=9).ordini_in_attesa() is None

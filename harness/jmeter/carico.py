@@ -159,9 +159,14 @@ def risultati_utilizzabili(percorso_jtl: Path) -> bool:
         return False
 
 
-def comando(jmeter: str, cartella: Path, props: dict[str, str]) -> list[str]:
+def comando(jmeter: str, cartella: Path, props: dict[str, str], porta_comandi: int | None = None) -> list[str]:
+    """Con `porta_comandi` JMeter ascolta i comandi (`Shutdown`, `StopTestNow`) solo su quella porta UDP: senza,
+    usa la 4445 se è libera e se no la prima libera fino alla 4455, e chi lo ferma da fuori può parlare con un
+    altro JMeter (per esempio uno rimasto acceso da un run precedente)."""
+    porta = ([f"-Jjmeterengine.nongui.port={porta_comandi}", f"-Jjmeterengine.nongui.maxport={porta_comandi}"]
+             if porta_comandi else [])
     return [jmeter, "-n", "-t", str(PIANO), "-l", str(cartella / "jmeter.jtl"), "-j", str(cartella / "jmeter.log"),
-            *[f"-J{k}={v}" for k, v in props.items()]]
+            *porta, *[f"-J{k}={v}" for k, v in props.items()]]
 
 
 def leggi_parametri() -> dict:
@@ -184,6 +189,8 @@ def main() -> None:
     parser.add_argument("--timeout", type=float, default=None, help="secondi (predefinito: tempi.timeout_client_s)")
     parser.add_argument("--heap", default=HEAP_PREDEFINITO, help="memoria di JMeter, per esempio 512m")
     parser.add_argument("--jmeter", default="jmeter", help="il comando di JMeter")
+    parser.add_argument("--porta-comandi", type=int, default=None,
+                        help="porta UDP su cui JMeter ascolta Shutdown e StopTestNow (predefinita: la prima libera da 4445)")
     a = parser.parse_args()
     parametri = leggi_parametri()
     timeout_s = a.timeout if a.timeout is not None else float(parametri["tempi"]["timeout_client_s"])
@@ -207,7 +214,7 @@ def main() -> None:
     ambiente = {**os.environ, "HEAP": f"-Xms{a.heap} -Xmx{a.heap}"}
     inizio = time.monotonic()
     try:
-        subprocess.run(comando(a.jmeter, uscita.parent, props), check=True, env=ambiente,
+        subprocess.run(comando(a.jmeter, uscita.parent, props, a.porta_comandi), check=True, env=ambiente,
                        stdout=subprocess.DEVNULL)
     except FileNotFoundError:
         sys.exit(f"errore: programma non trovato: {a.jmeter} (serve JMeter 5.5 o più)")

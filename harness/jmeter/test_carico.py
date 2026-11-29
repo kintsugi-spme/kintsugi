@@ -126,6 +126,13 @@ def test_il_comando_lancia_jmeter_senza_interfaccia(tmp_path: Path):
     assert str(tmp_path / "jmeter.jtl") in c and "-Jprogramma=rate(10/sec)" in c
 
 
+def test_la_porta_dei_comandi_si_sceglie_e_senza_resta_quella_di_jmeter(tmp_path: Path):
+    c = carico.comando("jmeter", tmp_path, {"programma": "rate(10/sec)"}, porta_comandi=45123)
+    assert "-Jjmeterengine.nongui.port=45123" in c and "-Jjmeterengine.nongui.maxport=45123" in c
+    # tutte e due uguali: se la porta è occupata JMeter non ne prende un'altra (e un Shutdown non arriva a un altro JMeter)
+    assert not any("nongui" in x for x in carico.comando("jmeter", tmp_path, {}))
+
+
 def test_risultati_utilizzabili_solo_con_almeno_una_richiesta(tmp_path):
     # un run fermato da fuori esce con un codice diverso da 0: i risultati si usano se ci sono
     jtl = tmp_path / "jmeter.jtl"

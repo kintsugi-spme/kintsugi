@@ -26,7 +26,6 @@ import signal
 import subprocess
 import sys
 import time
-from datetime import datetime
 from pathlib import Path
 
 import arresto
@@ -195,7 +194,7 @@ def main() -> None:
         file.write_text(json.dumps(dati, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
     try:
-        alle = datetime.fromisoformat(a.alle).timestamp() if a.alle else None
+        alle = arresto.istante_con_fuso(a.alle) if a.alle else None
         r = provoca(kubectl, arresto.ShellNelNodo, ripiego_docker, a.latenza_ms, a.durata, scrivi, alle=alle)
     except KeyboardInterrupt:
         sys.exit(f"interrotto: latenza tolta, toxic rimasti: {json.loads(file.read_text())['toxic_dopo'] if file.exists() else '?'}")
