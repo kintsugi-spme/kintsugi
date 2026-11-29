@@ -278,3 +278,51 @@ def test_con_il_primo_invio_come_zero_il_picco_sarebbe_fuori_tolleranza():
     spostati = [t + 0.6 for t in invii_a_profilo(W2)]
     assert abs(ritmo.zero(spostati, W2) - (INIZIO + 0.6)) < 0.01
     assert all(abs(scarto) < 1 for _, _, scarto in ritmo.finestre(spostati, W2, 10))
+
+
+# --- richieste dopo la fine del profilo (issue #149) ---
+
+def test_le_richieste_dopo_la_fine_del_profilo_si_separano():
+    tratti = [(0, 120, 10), (120, 180, 100), (180, 300, 10)]
+    dopo = [INIZIO + 300.5 + k for k in range(25)]  # 25 richieste, una al secondo, da 300,5 s
+    dentro, oltre = ritmo.oltre_il_profilo(invii_a_profilo(tratti) + dopo, tratti)
+    assert dentro == invii_a_profilo(tratti) and oltre == dopo
+
+
+def test_con_un_ritmo_costante_nessuna_richiesta_e_fuori_dal_profilo():
+    invii = invii_a_ritmo(50, 30)
+    assert ritmo.oltre_il_profilo(invii, 50) == (invii, [])
+
+
+def test_l_ultima_richiesta_un_poco_in_ritardo_e_ancora_nel_profilo():
+    # L'ultima richiesta è prevista a 299,9 s: un ritardo di qualche centesimo non la porta fuori dal profilo
+    tratti = [(0, 120, 10), (120, 180, 100), (180, 300, 10)]
+    invii = invii_a_profilo(tratti)
+    invii[-1] += 0.15  # 300,05 s: oltre la fine, ma meno di un intervallo tra due arrivi (0,1 s)
+    assert ritmo.oltre_il_profilo(invii, tratti)[1] == []
+
+
+def test_da_riga_di_comando_le_richieste_oltre_il_profilo_rendono_il_run_da_esaminare(tmp_path, monkeypatch, capsys):
+    # Prima della #149: ZeroDivisionError nelle finestre dopo la fine del profilo, dove il ritmo chiesto è 0.
+    tratti = [(0, 120, 10), (120, 180, 100), (180, 300, 10)]
+    scrivi_client(tmp_path, invii_a_profilo(tratti) + [INIZIO + 300.5 + k for k in range(25)])
+    scrivi_carico(tmp_path, tratti)
+    with pytest.raises(SystemExit, match="dopo la fine del profilo: il run va esaminato"):
+        lancia(monkeypatch, capsys, tmp_path)
+    uscita = capsys.readouterr().out
+    assert "oltre        25 richieste dopo la fine del profilo (300 s), dalle 2026-11-14T10:05:00+00:00" in uscita
+    assert "ritmo medio" in uscita  # le altre righe ci sono, calcolate solo sulle richieste del profilo
+
+
+def test_senza_richieste_oltre_il_profilo_il_risultato_non_cambia(tmp_path, monkeypatch, capsys):
+    scrivi_client(tmp_path, invii_a_profilo(W2))
+    scrivi_carico(tmp_path, W2)
+    uscita = lancia(monkeypatch, capsys, tmp_path)
+    assert "oltre" not in uscita and "ritmo entro la tolleranza" in uscita
+
+
+def test_un_client_csv_vuoto_con_un_profilo_e_un_errore_non_una_traccia(tmp_path, monkeypatch, capsys):
+    scrivi_client(tmp_path, [])
+    scrivi_carico(tmp_path, W2)
+    with pytest.raises(SystemExit, match="meno di due richieste"):
+        lancia(monkeypatch, capsys, tmp_path)

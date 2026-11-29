@@ -33,6 +33,12 @@ del 26/11: +51 % e -5 %). Lo zero si ricava dagli invii del primo tratto: a ritm
 a zero + i / ritmo, e la mediana di (istante - i / ritmo) è lo zero, senza che la raffica iniziale la sposti.
 Si guardano solo i primi 10 s, così un ritmo sbagliato non sposta lo zero fino a nasconderlo. Con un ritmo
 costante lo zero resta il primo invio: senza cambi di ritmo uno sfasamento non conta.
+
+Le richieste partite dopo la fine del profilo (issue #149) non entrano né nelle finestre né nel ritmo medio:
+lì il ritmo chiesto è 0 e uno scarto non ha senso. Lo script dice quante sono e da quando, ed esce con codice 1
+(«il run va esaminato»). Con JMeter non succede, perché si ferma alla fine del suo programma; succede con un
+`client.csv` modificato o con un client che continua a inviare. Un ritardo più corto dell'intervallo tra due
+arrivi dell'ultimo tratto non conta: l'ultima richiesta è prevista proprio lì.
 """
 
 import argparse
@@ -125,6 +131,20 @@ def finestre(invii: list[float], ritmo_chiesto: float | list[Tratto], durata_s: 
     return risultato
 
 
+def oltre_il_profilo(invii: list[float], ritmo_chiesto: float | list[Tratto]) -> tuple[list[float], list[float]]:
+    """Gli invii dentro il profilo e quelli partiti dopo la sua fine (più un intervallo tra due arrivi).
+
+    `invii` è ordinata. Con un ritmo costante il profilo non finisce: sono tutti dentro.
+    """
+    tratti = tratti_di(ritmo_chiesto)
+    _, fine, r = max(tratti, key=lambda t: t[1])
+    if math.isinf(fine) or not invii:  # senza invii ci pensa ritmo_medio a dare l'errore
+        return invii, []
+    limite = min(zero(invii, tratti), invii[0]) + fine + 1 / r
+    k = bisect_left(invii, limite)
+    return invii[:k], invii[k:]
+
+
 def scarto_medio(invii: list[float], ritmo_chiesto: float | list[Tratto]) -> float:
     """Lo scarto del ritmo medio: richieste inviate meno una, contro quelle attese dallo zero all'ultima."""
     tratti = tratti_di(ritmo_chiesto)
@@ -179,7 +199,7 @@ def main() -> None:
             nome, chiesto = leggi_profilo(argomenti.cartella)
             descritto = f"profilo {nome} di carico.json: " + ", ".join(
                 f"{r:g}/s da {i:g} a {f:g} s" for i, f, r in chiesto)
-        invii = leggi_invii(argomenti.cartella)
+        invii, oltre = oltre_il_profilo(leggi_invii(argomenti.cartella), chiesto)
         medio = ritmo_medio(invii)
     except ErroreDati as errore:
         sys.exit(f"errore: {errore}")
@@ -197,6 +217,10 @@ def main() -> None:
     else:
         print(f"finestre     nessuna: il log dura meno di {durata_finestra:g} s, "
               "si controlla solo il ritmo medio")
+    if oltre:
+        fine_profilo = max(f for _, f, _ in tratti_di(chiesto))
+        print(f"oltre        {len(oltre)} richieste dopo la fine del profilo ({fine_profilo:g} s), "
+              f"dalle {come_testo(oltre[0])}: non contano nel ritmo")
     for da, richieste, scarto in fuori[:FINESTRE_ELENCATE]:
         print(f"  fuori      dalle {come_testo(da)}: {richieste / durata_finestra:.1f} richieste/s "
               f"({con_segno(scarto)} %)")
@@ -205,6 +229,8 @@ def main() -> None:
 
     if abs(scarto_del_medio) > tolleranza or fuori:
         sys.exit("ritmo fuori tolleranza: il run non è valido")
+    if oltre:
+        sys.exit(f"{len(oltre)} richieste dopo la fine del profilo: il run va esaminato")
     print("ritmo entro la tolleranza")
 
 
