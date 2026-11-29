@@ -26,6 +26,15 @@ L'intervallo del run (per eventi e serie) è quello di `client.csv`, con 5 minut
 ricreati) e 1 minuto dopo; si cambia con --da e --a. Si scrive anche `esportazione.json`, con i secondi di ogni
 passo: il tempo dell'esportazione entra nella durata di ogni run.
 
+**Esportare di nuovo lo stesso run.** Si può (per esempio perché Prometheus non rispondeva), ma i passi 0-2 non si
+ripetono se la rielaborazione è già iniziata: i falliti sono nel database, e riscrivere `db.csv` e `falliti.csv`
+farebbe sembrare buono un run sbagliato. Restano quelli della prima volta (e i loro problemi); si ripetono solo
+eventi, Prometheus e `categorie.py`. Un run da rifare dall'inizio è un run nuovo. Se `esportazione.json` esiste
+ma non si legge, non si fa nulla: non si sa se i falliti sono già stati rielaborati.
+
+Ogni comando `kubectl` ha un tempo massimo (`run.tempo_massimo_kubectl_s`): un pod bloccato o un proxy che non
+risponde non tengono ferma l'esportazione, e con lei il run, per sempre.
+
 Il database si legge direttamente, non da Toxiproxy: il guasto F5 non rallenta l'esportazione. In V4 (database
 replicato) si legge dal primario di CloudNativePG di quel momento, anche dopo un failover (provato su V4a e V4s
 cancellando il primario con il carico acceso). Tutti i comandi usano il contesto `kind-kintsugi`.
@@ -50,12 +59,16 @@ PARAMETRI = RADICE / "config" / "parametri.yaml"
 COLONNE_DB = ["id", "ts_ricezione", "ts_scrittura"]
 COLONNE_FALLITI = ["id", "ts_ricezione"]
 COLONNE_DUPLICATI = ["id"]
-COLONNE_EVENTI = ["ts", "tipo", "motivo", "oggetto", "messaggio", "volte"]
+COLONNE_EVENTI = ["ts", "tipo", "motivo", "oggetto", "messaggio", "volte", "ts_primo"]
 COLONNE_PROMETHEUS = ["ts", "metrica", "etichette", "valore"]
 JOB_PROMETHEUS = ("rabbitmq", "cadvisor", "kube-state-metrics")
 PROXY_PROMETHEUS = "/api/v1/namespaces/osservabilita/services/prometheus:web/proxy"
 MARGINE_PRIMA_S, MARGINE_DOPO_S = 300, 60
 ATTESA_RIELABORAZIONE_S = 90
+# I passi che una seconda esportazione non ripete se la rielaborazione dei falliti è già iniziata, e i loro risultati.
+PASSI_DA_NON_RIFARE = ("coda", "db", "falliti", "rielaborazione")
+RISULTATI_DA_TENERE = ("coda_ordini", "db", "duplicati", "falliti", "falliti_illeggibili", "rielaborati",
+                       "rielaborazione_iniziata")
 
 
 class ErroreEsportazione(RuntimeError):
@@ -138,22 +151,27 @@ def righe_eventi(eventi: dict, pods: dict, da: datetime, a: datetime) -> list[li
     """Gli eventi di Kubernetes e i passaggi a «pronto» dei pod nell'intervallo, in ordine di tempo.
 
     Gli eventi dicono creato, avviato e terminato (`Created`, `Started`, `Killing`…); «pronto» non è un evento ma
-    una condizione del pod, e si aggiunge da lì per i pod che esistono ancora.
+    una condizione del pod, e si aggiunge da lì per i pod che esistono ancora. Un evento ripetuto ha `ts` (l'ultima
+    volta) e `ts_primo` (la prima): si tiene se l'intervallo tra le due tocca quello del run.
     """
-    righe = []
+    righe = []  # (ultimo istante, primo istante, colonne)
     for e in eventi.get("items", []):
-        quando = e.get("lastTimestamp") or e.get("eventTime") or e["metadata"]["creationTimestamp"]
+        ultimo = istante(e.get("lastTimestamp") or e.get("eventTime") or e["metadata"]["creationTimestamp"])
+        primo = istante(e["firstTimestamp"]) if e.get("firstTimestamp") else ultimo
         oggetto = e.get("involvedObject", {})
-        righe.append((istante(quando), [e.get("type", ""), e.get("reason", ""),
-                                        f"{oggetto.get('kind', '')}/{oggetto.get('name', '')}",
-                                        " ".join(str(e.get("message", "")).split()), str(e.get("count", 1))]))
+        righe.append((ultimo, min(primo, ultimo), [e.get("type", ""), e.get("reason", ""),
+                                                   f"{oggetto.get('kind', '')}/{oggetto.get('name', '')}",
+                                                   " ".join(str(e.get("message", "")).split()), str(e.get("count", 1))]))
     for pod in pods.get("items", []):
         for condizione in pod.get("status", {}).get("conditions", []):
             if condizione["type"] == "Ready" and condizione.get("lastTransitionTime"):
                 pronto = condizione["status"] == "True"
-                righe.append((istante(condizione["lastTransitionTime"]),
-                              ["Normal", "Ready" if pronto else "NotReady", f"Pod/{pod['metadata']['name']}", "", "1"]))
-    return [[come_testo(quando), *resto] for quando, resto in sorted(righe, key=lambda r: r[0]) if da <= quando <= a]
+                quando = istante(condizione["lastTransitionTime"])
+                righe.append((quando, quando, ["Normal", "Ready" if pronto else "NotReady",
+                                               f"Pod/{pod['metadata']['name']}", "", "1"]))
+    # Un evento ripetuto (`count` > 1) va tenuto se [primo, ultimo] tocca il run, non solo se l'ultima volta ci cade.
+    return [[come_testo(ultimo), *resto, come_testo(primo)]
+            for ultimo, primo, resto in sorted(righe, key=lambda r: r[0]) if primo <= a and ultimo >= da]
 
 
 def righe_prometheus(risposta: dict) -> list[list[str]]:
@@ -209,8 +227,9 @@ def intervallo_del_run(cartella: Path) -> tuple[datetime, datetime]:
 class Esporta:
     """Un'esportazione. `kubectl(argomenti, input=None)` dà l'uscita del comando; `categorie(cartella)` dà (codice, testo)."""
 
-    def __init__(self, kubectl, cartella: Path, da: datetime, a: datetime, passo_s: float = 5.0,
-                 rielabora: bool = True, categorie=None, attesa_coda_s: float = 300.0):
+    def __init__(self, kubectl, cartella: Path, da: datetime, a: datetime, *, passo_s: float, attesa_coda_s: float,
+                 rielabora: bool = True, categorie=None):
+        """`passo_s` e `attesa_coda_s` non hanno un predefinito: i valori stanno in config/parametri.yaml (vedi `main`)."""
         self.k = kubectl
         self.cartella = cartella
         self.da, self.a, self.passo_s = da, a, passo_s
@@ -253,6 +272,24 @@ class Esporta:
         if "ordini" not in code:
             raise ErroreEsportazione(f"rabbitmqctl non ha elencato la coda `ordini` (code viste: {sorted(code)})")
         return code["ordini"]
+
+    def salva(self) -> None:
+        """Scrive esportazione.json per intero e in un colpo solo (un file a metà farebbe perdere cosa è già successo)."""
+        percorso = self.cartella / "esportazione.json"
+        provvisorio = percorso.with_name("esportazione.json.tmp")
+        provvisorio.write_text(json.dumps(self.esito, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        provvisorio.replace(percorso)
+
+    def esportazione_precedente(self) -> dict | None:
+        percorso = self.cartella / "esportazione.json"
+        if not percorso.is_file():
+            return None
+        try:
+            return json.loads(percorso.read_text(encoding="utf-8"))
+        except ValueError as errore:
+            raise ErroreEsportazione(f"{percorso} esiste ma non si legge ({errore}): non si sa se i falliti sono già stati "
+                                     "rielaborati, e riesportare potrebbe far sembrare buono un run sbagliato. "
+                                     "Controllalo a mano.") from None
 
     # --- i passi ---
 
@@ -297,7 +334,13 @@ class Esporta:
         if not self.ha("deployment/coda") or self.esito["falliti"] + self.esito.get("falliti_illeggibili", 0) == 0:
             self.esito["rielaborati"] = {"spostati": 0, "salvati": 0, "ancora_in_coda": 0}
             return
+        rimasti = self.ordini_in_coda()
+        if rimasti > 0:  # i salvati sono una differenza di righe: con ordini del run in coda si conterebbero anche loro
+            raise ErroreEsportazione(f"{rimasti} ordini sono ancora nella coda `ordini`: i falliti rielaborati non si "
+                                     "distinguerebbero dagli altri, non si rielabora")
         prima = int(self.query("select count(*) as n from ordini", ["n"])[0][0])
+        self.esito["rielaborazione_iniziata"] = True  # da qui in poi i falliti possono essere nel database
+        self.salva()
         spostati = len(self.coda("sposta"))
         scadenza = time.monotonic() + ATTESA_RIELABORAZIONE_S
         while time.monotonic() < scadenza:
@@ -332,25 +375,45 @@ class Esporta:
     def esegui(self) -> dict:
         """Tutti i passi nell'ordine. Un passo che fallisce non ferma gli altri, ma l'esito dice quali non sono riusciti."""
         inizio = time.monotonic()
-        problemi = []
+        precedente = self.esportazione_precedente()
+        problemi: list[str] = []
+        self.esito["esportazioni"] = precedente.get("esportazioni", 1) + 1 if precedente else 1
         passi = [("coda", self.coda_vuota), ("db", self.database), ("falliti", self.falliti)]
         if self.rielabora:
             passi.append(("rielaborazione", self.rielaborazione))
         passi += [("eventi", self.eventi), ("prometheus", self.prometheus), ("categorie", self.coerenza)]
-        falliti_i_primi_due = False
+        if precedente and precedente.get("rielaborazione_iniziata"):
+            # I falliti sono già nel database: db.csv e falliti.csv della prima volta sono gli unici giusti.
+            print("db.csv e falliti.csv non si riscrivono: la rielaborazione dei falliti è già avvenuta nella prima "
+                  "esportazione (si ripetono solo eventi, Prometheus e categorie.py)")
+            self.esito.update({k: precedente[k] for k in RISULTATI_DA_TENERE if k in precedente})
+            self.tempi.update({k: v for k, v in precedente.get("secondi_per_passo", {}).items() if k in PASSI_DA_NON_RIFARE})
+            problemi = [p for p in precedente.get("problemi", []) if p.split(":")[0] in PASSI_DA_NON_RIFARE]
+            if "rielaborati" not in precedente:
+                problemi.append("rielaborazione: la prima esportazione si è fermata durante la rielaborazione, "
+                                "non si sa quanti falliti si siano salvati")
+            passi = [(nome, funzione) for nome, funzione in passi if nome not in PASSI_DA_NON_RIFARE]
+        non_si_puo_rielaborare = False
         for nome, funzione in passi:
-            if nome == "rielaborazione" and falliti_i_primi_due:
-                continue  # senza db.csv e falliti.csv la rielaborazione sporcherebbe il run
+            if nome == "rielaborazione" and non_si_puo_rielaborare:
+                continue  # senza db.csv e falliti.csv, o con ordini del run in coda, la rielaborazione sporcherebbe il run
             try:
                 self.passo(nome, funzione)
-            except (ErroreEsportazione, subprocess.CalledProcessError, OSError, ValueError, KeyError) as errore:
-                problemi.append(f"{nome}: {getattr(errore, 'stderr', None) or errore}")
-                falliti_i_primi_due = falliti_i_primi_due or nome in ("db", "falliti")
+            except Exception as errore:  # il confine dell'esportazione: qualunque errore finisce nei problemi, non ferma il resto
+                problemi.append(f"{nome}: {descrizione_errore(errore)}")
+                non_si_puo_rielaborare = non_si_puo_rielaborare or nome in ("coda", "db", "falliti")
         self.esito.update({"durata_s": round(time.monotonic() - inizio, 2), "secondi_per_passo": self.tempi,
                            "da": come_testo(self.da), "a": come_testo(self.a), "problemi": problemi})
-        (self.cartella / "esportazione.json").write_text(json.dumps(self.esito, indent=2, ensure_ascii=False) + "\n",
-                                                          encoding="utf-8")
+        self.salva()
         return self.esito
+
+
+def descrizione_errore(errore: Exception) -> str:
+    """Il testo di un problema: quelli nostri parlano da soli, gli altri dicono anche di che tipo di errore si tratta."""
+    if isinstance(errore, ErroreEsportazione):
+        return str(errore)
+    dettaglio = getattr(errore, "stderr", None) or str(errore)
+    return f"{type(errore).__name__}: {dettaglio}".strip()
 
 
 def esegui_categorie(cartella: Path) -> tuple[int, str]:
@@ -358,22 +421,32 @@ def esegui_categorie(cartella: Path) -> tuple[int, str]:
     return r.returncode, r.stdout + r.stderr
 
 
-def attesa_coda_vuota() -> float:
-    try:
-        import yaml
-        with open(PARAMETRI, encoding="utf-8") as f:
-            return float(yaml.safe_load(f)["run"]["attesa_coda_vuota_s"])
-    except (ImportError, OSError, KeyError):
-        return 300.0
+def crea_kubectl(contesto: str, tempo_massimo_s: float):
+    """`kubectl(argomenti, input=None)` per `Esporta`: ogni comando ha un tempo massimo, oltre il quale
+    `subprocess.TimeoutExpired` ferma quel passo (e solo quello)."""
+    def kubectl(parametri: list[str], input: str | None = None) -> str:
+        return subprocess.run(["kubectl", "--context", contesto, *parametri], check=True,
+                              capture_output=True, text=True, input=input, timeout=tempo_massimo_s).stdout
+    return kubectl
 
 
-def passo_di_raccolta() -> float:
+def parametro(sezione: str, chiave: str, passato: float | None, opzione: str) -> float:
+    """Un numero di config/parametri.yaml, o quello passato da riga di comando. Niente valori di riserva nel codice:
+    senza PyYAML, o con la chiave che manca, si esce con un messaggio (se parametri.yaml cambia, un valore scritto
+    qui resterebbe quello vecchio senza che nessuno se ne accorga)."""
+    if passato is not None:
+        return float(passato)
     try:
         import yaml
-        with open(PARAMETRI, encoding="utf-8") as f:
-            return float(yaml.safe_load(f)["osservabilita"]["intervallo_raccolta_s"])
-    except (ImportError, OSError, KeyError):
-        return 5.0
+    except ImportError:
+        sys.exit(f"serve PyYAML per leggere {sezione}.{chiave} da config/parametri.yaml: "
+                 f"pip install pyyaml, oppure passa {opzione}")
+    with open(PARAMETRI, encoding="utf-8") as f:
+        valori = yaml.safe_load(f)
+    try:
+        return float(valori[sezione][chiave])
+    except (KeyError, TypeError):
+        sys.exit(f"manca {sezione}.{chiave} in config/parametri.yaml: lo script ne ha bisogno (oppure passa {opzione})")
 
 
 def main() -> None:
@@ -383,11 +456,16 @@ def main() -> None:
     parser.add_argument("--a", default=None, help="fine dell'intervallo: predefinito, 1 minuto dopo l'ultimo invio")
     parser.add_argument("--senza-rielaborazione", action="store_true", help="non rimette i falliti nella coda")
     parser.add_argument("--contesto", default="kind-kintsugi")
+    parser.add_argument("--attesa-coda-s", type=float, default=None,
+                        help="tempo massimo di attesa della coda `ordini` vuota (predefinito: run.attesa_coda_vuota_s)")
+    parser.add_argument("--passo-s", type=float, default=None,
+                        help="passo delle serie di Prometheus (predefinito: osservabilita.intervallo_raccolta_s)")
+    parser.add_argument("--tempo-massimo-kubectl-s", type=float, default=None,
+                        help="tempo massimo di ogni comando kubectl (predefinito: run.tempo_massimo_kubectl_s)")
     argomenti = parser.parse_args()
-
-    def kubectl(parametri: list[str], input: str | None = None) -> str:
-        return subprocess.run(["kubectl", "--context", argomenti.contesto, *parametri],
-                              check=True, capture_output=True, text=True, input=input).stdout
+    attesa_coda_s = parametro("run", "attesa_coda_vuota_s", argomenti.attesa_coda_s, "--attesa-coda-s")
+    passo_s = parametro("osservabilita", "intervallo_raccolta_s", argomenti.passo_s, "--passo-s")
+    tempo_massimo_s = parametro("run", "tempo_massimo_kubectl_s", argomenti.tempo_massimo_kubectl_s, "--tempo-massimo-kubectl-s")
 
     try:
         da = istante(argomenti.da) if argomenti.da else None
@@ -397,8 +475,11 @@ def main() -> None:
             da, a = da or predefinito[0], a or predefinito[1]
     except (ErroreEsportazione, ValueError) as errore:
         sys.exit(f"errore: {errore}")
-    esito = Esporta(kubectl, argomenti.cartella, da, a, passo_di_raccolta(), not argomenti.senza_rielaborazione,
-                    attesa_coda_s=attesa_coda_vuota()).esegui()
+    try:
+        esito = Esporta(crea_kubectl(argomenti.contesto, tempo_massimo_s), argomenti.cartella, da, a, passo_s=passo_s, attesa_coda_s=attesa_coda_s,
+                        rielabora=not argomenti.senza_rielaborazione).esegui()
+    except ErroreEsportazione as errore:
+        sys.exit(f"errore: {errore}")
     righe = ", ".join(f"{k} {esito[k]}" for k in ("db", "falliti", "duplicati", "eventi", "prometheus") if k in esito)
     print(f"esportato in {esito['durata_s']:g} s: {righe}")
     if esito["problemi"]:

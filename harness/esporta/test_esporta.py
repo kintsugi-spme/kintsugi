@@ -108,6 +108,8 @@ class ClusterFinto:
 
 
 def esporta_tutto(cartella, cluster, **opzioni):
+    # passo e attesa non hanno un predefinito: i valori sono quelli di config/parametri.yaml
+    opzioni = {"passo_s": 5.0, "attesa_coda_s": 300.0, **opzioni}
     return esporta.Esporta(cluster, cartella, DA, A, categorie=cluster.categorie, **opzioni).esegui()
 
 
@@ -166,7 +168,7 @@ def test_in_v4_si_legge_dal_primario_del_momento(tmp_path):
 
 
 def test_il_database_si_legge_in_utc_e_non_da_toxiproxy():
-    comando = esporta.Esporta(ClusterFinto(), None, DA, A).comando_psql()
+    comando = esporta.Esporta(ClusterFinto(), None, DA, A, passo_s=5.0, attesa_coda_s=300.0).comando_psql()
     assert comando[:3] == ["exec", "deploy/db", "--"] and "PGTZ=UTC" in comando
 
 
@@ -208,6 +210,7 @@ def test_gli_eventi_nell_intervallo_con_il_pronto_dei_pod():
     assert [(r[0], r[2]) for r in righe] == [("2026-11-27T09:05:00.000+00:00", "Killing"),
                                               ("2026-11-27T09:05:10.000+00:00", "Ready")]  # Created delle 8:00 è fuori
     assert righe[0][4] == "Stopping container api" and righe[0][5] == "1"
+    assert righe[0][6] == righe[0][0]  # accaduto una volta sola: ts_primo = ts
 
 
 def test_le_serie_di_prometheus_diventano_una_riga_per_misura():
@@ -261,14 +264,24 @@ def test_la_coda_gia_vuota_non_costa_attese(tmp_path):
     assert esito["secondi_per_passo"]["coda"] < 1
 
 
-def test_se_la_coda_non_si_svuota_e_un_problema_ma_i_file_ci_sono(tmp_path, monkeypatch):
-    monkeypatch.setattr(esporta, "ATTESA_RIELABORAZIONE_S", 0.05)  # anche la rielaborazione aspetta una coda che non si svuota
+def test_se_la_coda_non_si_svuota_e_un_problema_ma_i_file_ci_sono(tmp_path):
     cluster = ClusterFinto(sequenza_in_coda=[40])
     esito = esporta_tutto(tmp_path, cluster, attesa_coda_s=0.05)
     assert esito["coda_ordini"]["in_coda_alla_fine"] == 40
     assert [p.split(":")[0] for p in esito["problemi"]] == ["coda"]
     assert "ancora nella coda" in esito["problemi"][0]
     assert (tmp_path / "db.csv").is_file() and (tmp_path / "falliti.csv").is_file() and "categorie" in esito
+    # con ordini del run ancora in coda i falliti non si rielaborano: i salvati conterebbero anche quelli
+    assert not any("sposta" in c for c in cluster.registro)
+    assert "rielaborati" not in esito
+
+
+def test_se_la_coda_si_riempie_dopo_il_controllo_la_rielaborazione_non_parte(tmp_path):
+    cluster = ClusterFinto(sequenza_in_coda=[0, 5])  # vuota per il passo «coda», con 5 ordini al controllo successivo
+    esito = esporta_tutto(tmp_path, cluster)
+    assert [p.split(":")[0] for p in esito["problemi"]] == ["rielaborazione"]
+    assert "non si rielabora" in esito["problemi"][0]
+    assert not any("sposta" in c for c in cluster.registro)
 
 
 def test_senza_la_coda_non_si_aspetta_niente(tmp_path):
@@ -289,3 +302,169 @@ def test_l_elenco_delle_code_distingue_in_attesa_e_in_lavorazione():
     uscita = "Timeout: 60.0 seconds ...\nListing queues for vhost / ...\nname\tmessages_ready\tmessages_unacknowledged\nordini\t5\t3\nordini.falliti\t0\t0\n"
     assert esporta.elenco_code(uscita) == {"ordini": (5, 3), "ordini.falliti": (0, 0)}
     assert esporta.elenco_code("") == {} and esporta.elenco_code("name\tmessages_ready\n") == {}
+
+
+# --- seconda revisione della #147 ---
+
+def stato_dei_file(cartella):
+    return {nome: (cartella / nome).read_text(encoding="utf-8") for nome in ("db.csv", "falliti.csv", "duplicati.csv")}
+
+
+def test_esportare_due_volte_lo_stesso_run_non_riscrive_db_e_falliti(tmp_path):
+    cluster = ClusterFinto()
+    prima = esporta_tutto(tmp_path, cluster)
+    file_della_prima_volta = stato_dei_file(tmp_path)
+    assert prima["rielaborati"] == {"spostati": 3, "salvati": 2, "ancora_in_coda": 0}
+    assert len(leggi(tmp_path / "db.csv")) == 4 and len(leggi(tmp_path / "falliti.csv")) == 2
+
+    registro_prima = len(cluster.registro)
+    seconda = esporta_tutto(tmp_path, cluster)
+    nuovi = cluster.registro[registro_prima:]
+    # i file della prima volta, e il suo risultato: la rielaborazione non è sparita
+    assert stato_dei_file(tmp_path) == file_della_prima_volta
+    assert seconda["rielaborati"] == prima["rielaborati"] and seconda["db"] == 4 and seconda["falliti"] == 2
+    assert seconda["problemi"] == [] and seconda["esportazioni"] == 2
+    assert json.loads((tmp_path / "esportazione.json").read_text())["rielaborati"]["salvati"] == 2
+    # e non si è toccato né il database né la coda: solo eventi, Prometheus e categorie.py
+    assert not any("psql" in c or "deploy/worker" in c or "list_queues" in c for c in nuovi)
+    assert any("get events" in c for c in nuovi) and "categorie.py" in nuovi
+
+
+def test_riesportare_per_un_passo_non_riuscito_lo_rifa_senza_toccare_i_falliti(tmp_path):
+    esito = esporta_tutto(tmp_path, ClusterFinto(prometheus_rotto=True))
+    assert [p.split(":")[0] for p in esito["problemi"]] == ["prometheus"]
+    esito = esporta_tutto(tmp_path, ClusterFinto())  # Prometheus risponde
+    assert esito["problemi"] == [] and (tmp_path / "prometheus.csv").is_file()
+    assert esito["rielaborati"]["salvati"] == 2 and len(leggi(tmp_path / "falliti.csv")) == 2
+
+
+def test_la_riesportazione_tiene_i_problemi_dei_passi_che_non_ripete(tmp_path):
+    esporta_tutto(tmp_path, ClusterFinto())
+    scritto = json.loads((tmp_path / "esportazione.json").read_text())
+    scritto["problemi"] = ["rielaborazione: OSError: la coda non risponde"]
+    (tmp_path / "esportazione.json").write_text(json.dumps(scritto))
+    esito = esporta_tutto(tmp_path, ClusterFinto())
+    assert esito["problemi"] == ["rielaborazione: OSError: la coda non risponde"]
+
+
+def test_se_la_prima_esportazione_si_e_fermata_durante_la_rielaborazione_la_seconda_non_riscrive(tmp_path):
+    esporta_tutto(tmp_path, ClusterFinto())
+    scritto = json.loads((tmp_path / "esportazione.json").read_text())
+    scritto.pop("rielaborati")  # il processo è morto dopo aver spostato i falliti e prima di contarli
+    scritto["problemi"] = []
+    (tmp_path / "esportazione.json").write_text(json.dumps(scritto))
+    esito = esporta_tutto(tmp_path, ClusterFinto())
+    assert len(leggi(tmp_path / "falliti.csv")) == 2
+    assert [p.split(":")[0] for p in esito["problemi"]] == ["rielaborazione"]
+    assert "non si sa quanti falliti" in esito["problemi"][0]
+
+
+def test_se_la_prima_volta_db_non_si_e_letto_la_seconda_rifa_tutto(tmp_path):
+    class Rotto(ClusterFinto):
+        def __call__(self, args, input=None):
+            if "psql" in args:
+                raise OSError("database irraggiungibile")
+            return super().__call__(args, input)
+
+    prima = esporta_tutto(tmp_path, Rotto())
+    assert prima["problemi"][0].startswith("db:") and not (tmp_path / "db.csv").exists()
+    cluster = ClusterFinto()
+    seconda = esporta_tutto(tmp_path, cluster)  # la rielaborazione non era mai partita: niente da proteggere
+    assert seconda["problemi"] == [] and len(leggi(tmp_path / "db.csv")) == 4
+    assert seconda["rielaborati"]["salvati"] == 2 and seconda["esportazioni"] == 2
+
+
+def test_un_esportazione_json_che_non_si_legge_ferma_tutto_senza_riscrivere_niente(tmp_path):
+    esporta_tutto(tmp_path, ClusterFinto())
+    (tmp_path / "esportazione.json").write_text('{"db": 4, "rielab')  # scritto a metà
+    file_della_prima_volta = stato_dei_file(tmp_path)
+    cluster = ClusterFinto()
+    with pytest.raises(esporta.ErroreEsportazione, match="non si sa se i falliti sono già stati rielaborati"):
+        esporta_tutto(tmp_path, cluster)
+    assert stato_dei_file(tmp_path) == file_della_prima_volta and cluster.registro == []
+
+
+def test_esportazione_json_si_scrive_in_un_colpo_solo(tmp_path):
+    esporta_tutto(tmp_path, ClusterFinto())
+    assert not (tmp_path / "esportazione.json.tmp").exists()
+    assert json.loads((tmp_path / "esportazione.json").read_text())["esportazioni"] == 1
+
+
+def test_un_errore_imprevisto_in_un_passo_finisce_nei_problemi_e_gli_altri_vanno_avanti(tmp_path):
+    class Storto(ClusterFinto):
+        def __call__(self, args, input=None):
+            if args[:3] == ["get", "events", "-o"]:
+                return json.dumps({"items": None})  # un TypeError, che il vecchio elenco di errori non prendeva
+            return super().__call__(args, input)
+
+    esito = esporta_tutto(tmp_path, Storto())
+    assert [p.split(":")[0] for p in esito["problemi"]] == ["eventi"]
+    assert "TypeError" in esito["problemi"][0]  # il tipo dell'errore, non solo il testo
+    assert (tmp_path / "esportazione.json").is_file() and (tmp_path / "prometheus.csv").is_file() and "categorie" in esito
+
+
+def test_un_comando_appeso_ferma_solo_il_suo_passo(tmp_path):
+    class Appeso(ClusterFinto):
+        def __call__(self, args, input=None):
+            if args[:2] == ["get", "--raw"]:
+                raise esporta.subprocess.TimeoutExpired(["kubectl", *args], 120)
+            return super().__call__(args, input)
+
+    esito = esporta_tutto(tmp_path, Appeso())
+    assert [p.split(":")[0] for p in esito["problemi"]] == ["prometheus"]
+    assert "TimeoutExpired" in esito["problemi"][0] and "120" in esito["problemi"][0]
+    assert (tmp_path / "events.csv").is_file() and "categorie" in esito
+
+
+def test_ogni_kubectl_ha_un_tempo_massimo(monkeypatch):
+    chiamate = []
+
+    def finto_run(comando, **opzioni):
+        chiamate.append((comando, opzioni))
+        return esporta.subprocess.CompletedProcess(comando, 0, stdout="ok", stderr="")
+
+    monkeypatch.setattr(esporta.subprocess, "run", finto_run)
+    assert esporta.crea_kubectl("kind-prova", 7)(["get", "pods"], input="x") == "ok"
+    comando, opzioni = chiamate[0]
+    assert comando == ["kubectl", "--context", "kind-prova", "get", "pods"]
+    assert opzioni["timeout"] == 7 and opzioni["input"] == "x" and opzioni["check"] is True
+
+
+def test_senza_pyyaml_i_numeri_non_si_inventano(monkeypatch):
+    monkeypatch.setitem(esporta.sys.modules, "yaml", None)  # come nella CI dei test
+    with pytest.raises(SystemExit, match="serve PyYAML per leggere run.attesa_coda_vuota_s.*--attesa-coda-s"):
+        esporta.parametro("run", "attesa_coda_vuota_s", None, "--attesa-coda-s")
+    assert esporta.parametro("run", "attesa_coda_vuota_s", 12, "--attesa-coda-s") == 12.0  # passato a mano: nessun file
+
+
+def test_una_chiave_che_manca_in_parametri_yaml_e_un_errore(monkeypatch, tmp_path):
+    pytest.importorskip("yaml")
+    file = tmp_path / "parametri.yaml"
+    file.write_text("run:\n  attesa_coda_vuota_s: 42\n")
+    monkeypatch.setattr(esporta, "PARAMETRI", file)
+    assert esporta.parametro("run", "attesa_coda_vuota_s", None, "--attesa-coda-s") == 42.0
+    with pytest.raises(SystemExit, match="manca run.tempo_massimo_kubectl_s"):
+        esporta.parametro("run", "tempo_massimo_kubectl_s", None, "--tempo-massimo-kubectl-s")
+
+
+def test_un_evento_ripetuto_si_tiene_se_cominciato_nel_run_anche_se_finisce_dopo():
+    eventi = {"items": [
+        # sonda fallita 5 volte, dalle 9:05:02 alle 9:12:00 (il run finisce alle 9:10): comincia nel run
+        {"type": "Warning", "reason": "Unhealthy", "message": "Readiness probe failed", "count": 5,
+         "involvedObject": {"kind": "Pod", "name": "api-1"},
+         "firstTimestamp": "2026-11-27T09:05:02Z", "lastTimestamp": "2026-11-27T09:12:00Z"},
+        # cominciato prima del run e finito dentro: si tiene anch'esso
+        {"type": "Warning", "reason": "BackOff", "message": "Back-off", "count": 9,
+         "involvedObject": {"kind": "Pod", "name": "api-2"},
+         "firstTimestamp": "2026-11-27T08:50:00Z", "lastTimestamp": "2026-11-27T09:02:00Z"},
+        # tutto prima del run, tutto dopo il run: fuori
+        {"type": "Normal", "reason": "Pulled", "message": "x", "count": 2, "involvedObject": {"kind": "Pod", "name": "a"},
+         "firstTimestamp": "2026-11-27T07:00:00Z", "lastTimestamp": "2026-11-27T08:00:00Z"},
+        {"type": "Normal", "reason": "Pulled", "message": "y", "count": 2, "involvedObject": {"kind": "Pod", "name": "b"},
+         "firstTimestamp": "2026-11-27T09:20:00Z", "lastTimestamp": "2026-11-27T09:30:00Z"},
+    ]}
+    righe = esporta.righe_eventi(eventi, {"items": []}, DA, A)
+    assert [(r[2], r[0], r[6]) for r in righe] == [
+        ("BackOff", "2026-11-27T09:02:00.000+00:00", "2026-11-27T08:50:00.000+00:00"),
+        ("Unhealthy", "2026-11-27T09:12:00.000+00:00", "2026-11-27T09:05:02.000+00:00")]
+    assert esporta.COLONNE_EVENTI[-1] == "ts_primo" and len(righe[0]) == len(esporta.COLONNE_EVENTI)
