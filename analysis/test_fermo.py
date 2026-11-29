@@ -354,3 +354,86 @@ def test_con_db_csv_ma_senza_guasto_json_e_un_errore(tmp_path, monkeypatch, caps
     (tmp_path / "guasto.json").unlink()
     with pytest.raises(SystemExit, match="guasto.json"):
         lancia(monkeypatch, capsys, tmp_path, "--guasto", come_iso(INIZIO + 10))
+
+
+# --- Revisione della #146 ---
+
+def test_gli_ordini_ricevuti_prima_del_guasto_e_salvati_tardi_si_contano_tra_i_non_completati(tmp_path, monkeypatch, capsys):
+    # Il database si ferma a 9,5 s e il guasto è a 10 s: i 10 ordini ricevuti negli ultimi 0,5 s prima del
+    # guasto sono «in corso» al guasto e si salvano 30 s dopo. Con il fermo da 10 s erano 562, ora 572.
+    scenario(tmp_path, database_fermo=(9.5, 40))
+    uscita = lancia(monkeypatch, capsys, tmp_path, "--limite", "2")
+    assert "ordini non completati per il guasto: 572" in uscita
+    assert fermo_completamento(tmp_path) == pytest.approx(28.1, abs=0.1)  # il fermo non cambia
+
+
+def test_un_ordine_mai_salvato_e_ricevuto_prima_del_guasto_si_conta_tra_i_non_completati(tmp_path, monkeypatch, capsys):
+    scenario(tmp_path, mai_salvati=range(190, 200))  # gli ultimi 10 ordini prima del guasto, a 10 s
+    uscita = lancia(monkeypatch, capsys, tmp_path, "--limite", "2")
+    assert "ordini non completati per il guasto: 10" in uscita
+
+
+def test_la_durata_del_completamento_e_il_tempo_fino_al_salvataggio():
+    ordini = [(10.0, 10.5), (11.0, None)]
+    assert fermo.completamento(ordini, 2.0) == [(10.0, True, 0.5), (11.0, False, float("inf"))]
+
+
+def test_un_db_csv_vuoto_non_manda_a_guardare_client_csv(tmp_path, monkeypatch, capsys):
+    richieste = scenario(tmp_path)
+    scrivi_client(tmp_path, [(t, False, s) for t, _, s in richieste])  # nessun ordine accettato
+    (tmp_path / "db.csv").write_text("id,ts_ricezione,ts_scrittura\n", encoding="utf-8")
+    with pytest.raises(SystemExit, match="nessun ordine ricevuto: db.csv è vuoto"):
+        lancia(monkeypatch, capsys, tmp_path, "--limite", "2")
+
+
+@pytest.mark.parametrize("ts_nodo_s, messaggio", [(-100, "prima del primo ordine"), (1000, "dopo l'ultimo ordine")])
+def test_un_ts_nodo_sbagliato_si_dice_con_i_dati_del_completamento(tmp_path, monkeypatch, capsys, ts_nodo_s, messaggio):
+    scenario(tmp_path)
+    (tmp_path / "guasto.json").write_text(json.dumps({
+        "ts_guasto": come_iso(INIZIO + 10), "ts_nodo": come_iso(INIZIO + ts_nodo_s)}), encoding="utf-8")
+    with pytest.raises(SystemExit, match=f"ts_nodo di guasto.json è {messaggio}"):
+        lancia(monkeypatch, capsys, tmp_path, "--limite", "2")
+
+
+def test_senza_ripristino_del_completamento_la_riga_servizio_lo_dice(tmp_path, monkeypatch, capsys):
+    scenario(tmp_path, scritti_dopo=1.5)  # con il limite di 1 s nessun ordine è completato
+    uscita = lancia(monkeypatch, capsys, tmp_path, "--limite", "1")
+    assert "servizio   ripristino non avvenuto (non lo è: completamento con limite 1 s)" in uscita
+
+
+def test_senza_ripristino_dell_accettazione_la_riga_servizio_lo_dice(tmp_path, monkeypatch, capsys):
+    scenario(tmp_path)
+    scrivi_client(tmp_path, richieste_a_ritmo(20, 60, guasto_da=10, guasto_a=1000))  # il client non vede più un 2xx
+    uscita = lancia(monkeypatch, capsys, tmp_path, "--limite", "2")
+    assert "servizio   ripristino non avvenuto (non lo è: accettazione)" in uscita
+
+
+def test_con_un_guasto_json_rotto_e_senza_db_csv_l_accettazione_si_calcola_lo_stesso(tmp_path, monkeypatch, capsys):
+    scrivi_client(tmp_path, richieste_a_ritmo(20, 40, guasto_da=10, guasto_a=14.3))
+    (tmp_path / "guasto.json").write_text('{"ts_guasto": "2026-11-12T10:00:1', encoding="utf-8")  # scritto a metà
+    uscita = lancia(monkeypatch, capsys, tmp_path, "--guasto", come_iso(INIZIO + 10))
+    assert "fermo      t_r - t_g = 4.300 s" in uscita
+
+
+def test_con_guasto_e_guasto_json_diversi_c_e_un_avviso(tmp_path, monkeypatch, capsys):
+    scenario(tmp_path, database_fermo=(10, 40))
+
+    def avvisi(guasto):
+        monkeypatch.setattr("sys.argv", ["fermo.py", str(tmp_path), "--secondi", "5", "--soglia", "99",
+                                         "--limite", "2", "--guasto", come_iso(INIZIO + guasto)])
+        fermo.main()
+        return capsys.readouterr().err
+
+    assert "avviso: --guasto differisce di 0.500 s da ts_guasto di guasto.json" in avvisi(10.5)
+    assert avvisi(10) == ""  # lo stesso istante: niente avviso
+
+
+@pytest.mark.parametrize("valore", [None, 12345])
+def test_un_istante_che_non_e_un_testo_in_guasto_json_e_un_errore_non_una_traccia(tmp_path, monkeypatch, capsys, valore):
+    scenario(tmp_path)
+    (tmp_path / "guasto.json").write_text(json.dumps({"ts_guasto": come_iso(INIZIO + 10), "ts_nodo": valore}),
+                                          encoding="utf-8")
+    with pytest.raises(ErroreDati, match="guasto.json, ts_nodo"):
+        fermo.leggi_guasto(tmp_path)
+    with pytest.raises(SystemExit, match="errore: guasto.json, ts_nodo"):
+        lancia(monkeypatch, capsys, tmp_path, "--limite", "2")

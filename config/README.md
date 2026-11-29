@@ -24,7 +24,7 @@ Perché questi numeri non sono solo del documento: sono i parametri degli esperi
 | Analisi: fermo e ripristino (`analysis/fermo.py`) | legge i secondi consecutivi (`run.ripristino_secondi_consecutivi`) e la soglia del 99% (`tempi.soglia_secondo_disponibile_percentuale`); per il completamento anche il limite (`tempi.limite_completamento_s`) e quelli della sensibilità (`tempi.limite_completamento_sensibilita_s`, con `--sensibilita`) | in uso |
 | Esportazione di fine run (`harness/esporta/esporta.py`) | legge l'intervallo di raccolta di Prometheus (`osservabilita.intervallo_raccolta_s`) come passo delle serie esportate e, in V3 e V5, il tempo massimo di attesa della coda `ordini` vuota prima di leggere il database (`run.attesa_coda_vuota_s`) | in uso |
 | Analisi: ritmo inviato (`analysis/ritmo.py`) | legge la tolleranza sul ritmo del client (`carichi.ritmo_tolleranza_percentuale`), se non si passa `--tolleranza` | in uso |
-| Analisi: calcoli di fine campagna (`analysis/`) | limite di completamento e sensibilità a 1 s e 5 s | previsto |
+| Analisi: calcoli di fine campagna (`analysis/`) | la sensibilità a 1 s e 5 s su tutti i run della campagna (F7): per un run c'è già `fermo.py --sensibilita` | previsto |
 
 Le righe «previsto» e «da decidere» sono possibilità, non ancora scelte.
 
