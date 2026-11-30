@@ -24,4 +24,6 @@ Le alternative scartate:
 \conseguenze
 Il cambio avviene dopo una prova di funzionamento e prima delle misure ufficiali del guasto F5. \textbf{Le previsioni non si toccano}: congelate dal tag \texttt{m1}, sono scritte per $L = 200$~ms e $k$ da 2 a 3. Nel report si confronta la misura con la formula $S + kL$, che resta la stessa, usando $k = 4$ misurato e $L = 100$~ms, e si spiega lo scarto tra la stima di $k$ e il valore misurato. La capacità $\mu_L$ della previsione si ricalcola con gli stessi valori.
 
+\textbf{Aggiornamento del 30/11/2026 (issue \#127).} Con W1 fissato a \parametro{w1_ritmo_ordini_s} ordini al secondo (D0022) la regola dà $S + 4L \le 15 / (1{,}5 \cdot \parametro{w1_ritmo_ordini_s}) \approx 0{,}37$~s, cioè $L \le 80$~ms: con 100~ms V2 sotto il guasto regge circa 33 ordini al secondo, meno dei 40,5 che la regola chiede. La latenza passa a \parametro{f5_latenza_ms}~ms: $S + 4L = 0{,}35$~s, circa 43 ordini al secondo, ed è il valore già provato senza fallimenti a 30 ordini al secondo. La prova su V2 a \parametro{w1_ritmo_ordini_s} ordini al secondo lo conferma: nessun ordine respinto durante il guasto, circa 0,36~s per ordine contro 0,35~s previsti. Il confronto del report con la formula $S + kL$ usa quindi $L = \parametro{f5_latenza_ms}$~ms; i 100~ms valgono per le prove di funzionamento fatte prima di questa data.
+
 \end{decisione}

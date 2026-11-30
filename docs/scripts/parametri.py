@@ -56,6 +56,18 @@ def raccogli_numeri(nodo, trovati):
             trovati[chiave] = valore
 
 
+def controlla_ritmi_dei_carichi(v):
+    """W1 e W3 sono la percentuale della capacità misurata (D0022): se si cambia una capacità e non il ritmo, qui si ferma."""
+    attesi = {"w1_ritmo_ordini_s": min(v[f"capacita_{x}_ordini_s"] for x in ("v1", "v2", "v3", "v4a", "v4s"))
+                                    * v["w1_percentuale_capacita_minima"] // 100}
+    for x in ("v1", "v2", "v3"):
+        attesi[f"w3_ritmo_{x}_ordini_s"] = v[f"capacita_{x}_ordini_s"] * v["w3_percentuale_capacita"] // 100
+    sbagliati = [f"{k} è {v[k]}, dalle capacità viene {a}" for k, a in attesi.items() if v[k] != a]
+    if sbagliati:
+        sys.exit("Ritmi dei carichi non coerenti con le capacità in parametri.yaml (carichi: percentuale della capacità, "
+                 "per difetto):\n  " + "\n  ".join(sbagliati))
+
+
 def valori():
     dati = yaml.safe_load(FILE_YAML.read_text(encoding="utf-8"))
     trovati = {}
@@ -70,6 +82,7 @@ def valori():
         if chiave in trovati:
             sys.exit(f"{chiave} non va scritto in parametri.yaml: lo calcola lo script")
     trovati.update(calcolati)
+    controlla_ritmi_dei_carichi(trovati)
     return trovati
 
 
