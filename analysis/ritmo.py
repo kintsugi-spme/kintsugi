@@ -18,7 +18,8 @@ media di meno del 3%, ma nelle finestre che la contengono il ritmo scende di un 
 si guardano anche le finestre. L'ultimo tratto, più corto di una finestra, conta solo nel ritmo medio: poche richieste per
 tratto darebbero scarti dovuti solo all'arrotondamento. Con meno di una finestra si controlla solo la media.
 
-Esce con codice 1 se il ritmo medio o una finestra supera la tolleranza, o se i dati non tornano.
+Esce con codice 1 se il ritmo medio o una finestra supera la tolleranza, se ci sono richieste dopo la fine
+del profilo, o se i dati non tornano.
 
 Senza `--ritmo` il ritmo chiesto viene da `carico.json`, che harness/jmeter/carico.py scrive nella cartella del
 run: un elenco di tratti, ognuno con inizio e fine (secondi dalla prima richiesta) e ritmo. Per ogni finestra si
@@ -37,8 +38,9 @@ costante lo zero resta il primo invio: senza cambi di ritmo uno sfasamento non c
 Le richieste partite dopo la fine del profilo (issue #149) non entrano né nelle finestre né nel ritmo medio:
 lì il ritmo chiesto è 0 e uno scarto non ha senso. Lo script dice quante sono e da quando, ed esce con codice 1
 («il run va esaminato»). Con JMeter non succede, perché si ferma alla fine del suo programma; succede con un
-`client.csv` modificato o con un client che continua a inviare. Un ritardo più corto dell'intervallo tra due
-arrivi dell'ultimo tratto non conta: l'ultima richiesta è prevista proprio lì.
+`client.csv` modificato o con un client che continua a inviare. Una richiesta oltre la fine per meno di un
+intervallo tra due arrivi dell'ultimo tratto conta ancora nel profilo. L'ultima richiesta è prevista un
+intervallo prima della fine, quindi può tardare fino a quasi due intervalli.
 """
 
 import argparse
