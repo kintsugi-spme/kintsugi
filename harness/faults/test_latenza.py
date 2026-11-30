@@ -161,3 +161,10 @@ def test_i_valori_predefiniti_vengono_da_parametri_yaml():
     pytest.importorskip("yaml")
     guasti = latenza.leggi_guasti()
     assert guasti["f5_latenza_ms"] > 0 and guasti["f5_durata_s"] > 0
+
+
+def test_da_riga_di_comando_un_alle_senza_fuso_orario_esce_con_un_messaggio(tmp_path, monkeypatch):
+    monkeypatch.setattr("sys.argv", ["latenza.py", "--cartella", str(tmp_path), "--latenza-ms", "500", "--durata", "5",
+                                     "--alle", "2026-11-26T11:00:00"])
+    with pytest.raises(SystemExit, match="errore: --alle: .*non ha il fuso orario"):
+        latenza.main()

@@ -102,6 +102,8 @@ def proprieta(url: str, tratti: list[Tratto], timeout_s: float) -> dict[str, str
         "sample_variables": "id",
         "jmeter.save.saveservice.output_format": "csv",
         "jmeter.save.saveservice.print_field_names": "true",
+        # Ogni riga si scrive subito: harness/run/run.py legge il file mentre JMeter gira, per riconoscere il ripristino.
+        "jmeter.save.saveservice.autoflush": "true",
         # L'istante salvato è quello di invio, non quello della risposta.
         "sampleresult.timestamp.start": "true",
         # A fine test JMeter resterebbe acceso circa 60 s, finché un gruppo di thread interno non si spegne da solo:
@@ -148,9 +150,23 @@ def descrizione(nome: str, tratti: list[Tratto], mu1: float | None) -> dict:
     return {"profilo": nome, "mu1": mu1, "tratti": [asdict(t) for t in tratti]}
 
 
-def comando(jmeter: str, cartella: Path, props: dict[str, str]) -> list[str]:
+def risultati_utilizzabili(percorso_jtl: Path) -> bool:
+    """Il file di JMeter c'è e ha almeno una richiesta oltre l'intestazione."""
+    try:
+        with open(percorso_jtl, encoding="utf-8") as f:
+            return sum(1 for _ in zip(f, range(2))) == 2
+    except OSError:
+        return False
+
+
+def comando(jmeter: str, cartella: Path, props: dict[str, str], porta_comandi: int | None = None) -> list[str]:
+    """Con `porta_comandi` JMeter ascolta i comandi (`Shutdown`, `StopTestNow`) solo su quella porta UDP: senza,
+    usa la 4445 se è libera e se no la prima libera fino alla 4455, e chi lo ferma da fuori può parlare con un
+    altro JMeter (per esempio uno rimasto acceso da un run precedente)."""
+    porta = ([f"-Jjmeterengine.nongui.port={porta_comandi}", f"-Jjmeterengine.nongui.maxport={porta_comandi}"]
+             if porta_comandi else [])
     return [jmeter, "-n", "-t", str(PIANO), "-l", str(cartella / "jmeter.jtl"), "-j", str(cartella / "jmeter.log"),
-            *[f"-J{k}={v}" for k, v in props.items()]]
+            *porta, *[f"-J{k}={v}" for k, v in props.items()]]
 
 
 def leggi_parametri() -> dict:
@@ -173,6 +189,8 @@ def main() -> None:
     parser.add_argument("--timeout", type=float, default=None, help="secondi (predefinito: tempi.timeout_client_s)")
     parser.add_argument("--heap", default=HEAP_PREDEFINITO, help="memoria di JMeter, per esempio 512m")
     parser.add_argument("--jmeter", default="jmeter", help="il comando di JMeter")
+    parser.add_argument("--porta-comandi", type=int, default=None,
+                        help="porta UDP su cui JMeter ascolta Shutdown e StopTestNow (predefinita: la prima libera da 4445)")
     a = parser.parse_args()
     parametri = leggi_parametri()
     timeout_s = a.timeout if a.timeout is not None else float(parametri["tempi"]["timeout_client_s"])
@@ -196,12 +214,17 @@ def main() -> None:
     ambiente = {**os.environ, "HEAP": f"-Xms{a.heap} -Xmx{a.heap}"}
     inizio = time.monotonic()
     try:
-        subprocess.run(comando(a.jmeter, uscita.parent, props), check=True, env=ambiente,
+        subprocess.run(comando(a.jmeter, uscita.parent, props, a.porta_comandi), check=True, env=ambiente,
                        stdout=subprocess.DEVNULL)
     except FileNotFoundError:
         sys.exit(f"errore: programma non trovato: {a.jmeter} (serve JMeter 5.5 o più)")
     except subprocess.CalledProcessError as errore:
-        sys.exit(f"errore: JMeter è uscito con codice {errore.returncode} (vedi {uscita.parent / 'jmeter.log'})")
+        # Un run fermato da fuori (harness/run/run.py manda `StopTestNow` a JMeter) esce con un codice diverso da 0,
+        # ma i risultati fino a quel momento ci sono: si convertono. Senza risultati è un errore vero.
+        if not risultati_utilizzabili(uscita.parent / "jmeter.jtl"):
+            sys.exit(f"errore: JMeter è uscito con codice {errore.returncode} (vedi {uscita.parent / 'jmeter.log'})")
+        print(f"attenzione: JMeter è uscito con codice {errore.returncode} (fermato da fuori?): "
+              "si convertono i risultati che ci sono", file=sys.stderr)
     esiti = scrivi_client_csv(uscita.parent / "jmeter.jtl", uscita)
     dettaglio = ", ".join(f"{k}: {v}" for k, v in sorted(esiti.items()))
     print(f"inviate {sum(esiti.values())} richieste in {time.monotonic() - inizio:.1f} s ({dettaglio}); log in {uscita}")
