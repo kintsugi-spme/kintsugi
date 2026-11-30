@@ -367,3 +367,23 @@ def test_f7_manda_sigstop_e_registra_uscita_dal_service_e_riavvio():
 
 def test_i_crash_non_aspettano_l_uscita_dal_service():
     assert all(g.service is None for n, g in arresto.GUASTI.items() if n != "F7")
+
+
+# --- --alle senza fuso orario (revisione della #148) ---
+
+def test_alle_con_fuso_orario_si_legge_e_senza_si_rifiuta():
+    assert arresto.istante_con_fuso("2026-11-12T10:00:00.250Z") == pytest.approx(
+        datetime(2026, 11, 12, 10, 0, 0, 250000, tzinfo=timezone.utc).timestamp())
+    assert arresto.istante_con_fuso("2026-11-12T12:00:00+02:00") == datetime(2026, 11, 12, 10, 0, tzinfo=timezone.utc).timestamp()
+    with pytest.raises(arresto.ErroreGuasto, match="non ha il fuso orario"):
+        arresto.istante_con_fuso("2026-11-12T10:00:00")  # ora locale del computer: un'ora di scarto
+    with pytest.raises(arresto.ErroreGuasto, match="non è un istante ISO 8601"):
+        arresto.istante_con_fuso("domani")
+
+
+@pytest.mark.parametrize("alle, messaggio", [("2026-11-12T10:00:00", "fuso orario"), ("ieri", "ISO 8601")])
+def test_da_riga_di_comando_un_alle_sbagliato_esce_con_un_messaggio_non_con_una_traccia(tmp_path, monkeypatch, alle, messaggio):
+    monkeypatch.setattr("sys.argv", ["arresto.py", "--cartella", str(tmp_path), "--alle", alle])
+    with pytest.raises(SystemExit, match=f"errore: --alle: .*{messaggio}"):
+        arresto.main()
+    assert not (tmp_path / "guasto.json").exists()  # non si è toccato niente
