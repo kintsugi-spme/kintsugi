@@ -2,7 +2,7 @@
 
     python harness/run/run.py --versione V2 --guasto F1 --carico W1 --ritmo 20 --ripetizione 1
     python harness/run/run.py --versione V2 --carico W1 --ritmo 20                   senza guasto
-    python harness/run/run.py --versione V3 --carico W2 --mu1 20                     W2 (picco), senza guasto
+    python harness/run/run.py --versione V3 --carico W2 --mu1 17.7                     W2 (picco), senza guasto
     Da deploy/k8s:  make run VERSIONE=V2 GUASTO=F1 CARICO=W1 RITMO=20
 
 Crea `data/locale/<run-id>/` e, nell'ordine:

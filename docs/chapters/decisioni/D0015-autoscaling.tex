@@ -14,4 +14,7 @@ V5 aggiunge e toglie worker in base a quanto è lunga la coda (con lo strumento 
 \conseguenze
 Per un confronto onesto con V3 contiamo anche quante risorse consuma ogni versione (in worker-secondi), non solo quanto è veloce. Poiché V5 parte con 1 worker e V3 ne ha 3, la confrontiamo anche con V3 a 1 worker fisso e V3 a 10 worker fissi, sotto il carico con picco (W2). Con i valori scelti, l'autoscaler aggiunge al più 4 worker o il 100\% ogni 15~s: da 1 si passa a 5 e poi a 10. Il ritardo di reazione previsto è di circa 3--20~s per i primi worker e 18--35~s per tutti e 10 (tabella~\ref{tab:ipotesi}). La compatibilità della versione di KEDA con Kubernetes 1.37 si verifica all'installazione.
 
+
+\textbf{Aggiornamento del 01/12/2026 (issue \#128).} La capacità di un worker è stata misurata (D0023): $\mu_1 = \parametro{mu1_ordini_s}$ ordini al secondo, non i 20 della stima. La soglia di KEDA passa dai 40 ordini in coda per worker, provvisori dalla fase F3, a \parametro{soglia_ordini_per_worker}: $\mu_1 \times \parametro{soglia_secondi_di_lavoro_per_worker}$~s è 35,4, arrotondato per difetto perché KEDA vuole un numero intero. Le previsioni di questa decisione non cambiano: sono scritte in funzione di $\mu_1$.
+
 \end{decisione}

@@ -16,6 +16,7 @@ Serve PyYAML:  pip install pyyaml
 import argparse
 import os
 import re
+import math
 import sys
 from pathlib import Path
 
@@ -57,15 +58,21 @@ def raccogli_numeri(nodo, trovati):
 
 
 def controlla_ritmi_dei_carichi(v):
-    """W1 e W3 sono la percentuale della capacità misurata (D0022): se si cambia una capacità e non il ritmo, qui si ferma."""
+    """W1, W3, W2 e la soglia di KEDA vengono dalle capacità misurate (D0022, D0023): se si cambia una capacità e non il ritmo, qui si ferma."""
     attesi = {"w1_ritmo_ordini_s": min(v[f"capacita_{x}_ordini_s"] for x in ("v1", "v2", "v3", "v4a", "v4s"))
                                     * v["w1_percentuale_capacita_minima"] // 100}
     for x in ("v1", "v2", "v3"):
         attesi[f"w3_ritmo_{x}_ordini_s"] = v[f"capacita_{x}_ordini_s"] * v["w3_percentuale_capacita"] // 100
-    sbagliati = [f"{k} è {v[k]}, dalle capacità viene {a}" for k, a in attesi.items() if v[k] != a]
+    # W2 e la soglia di KEDA vengono dalla capacità di un worker (D0023): μ1 × percentuale (senza arrotondare, come fa carico.py)
+    # e μ1 × secondi di lavoro in coda, per difetto (la soglia di KEDA è un numero intero di ordini).
+    mu1 = v["mu1_ordini_s"]
+    attesi["w2_ritmo_base_ordini_s"] = round(mu1 * v["w2_base_percentuale_mu1"] / 100, 6)
+    attesi["w2_ritmo_picco_ordini_s"] = round(mu1 * v["w2_picco_percentuale_mu1"] / 100, 6)
+    attesi["soglia_ordini_per_worker"] = math.floor(round(mu1 * v["soglia_secondi_di_lavoro_per_worker"], 6))
+    sbagliati = [f"{k} è {v[k]}, dalle capacità viene {a:g}" for k, a in attesi.items() if abs(v[k] - a) > 1e-9]
     if sbagliati:
-        sys.exit("Ritmi dei carichi non coerenti con le capacità in parametri.yaml (carichi: percentuale della capacità, "
-                 "per difetto):\n  " + "\n  ".join(sbagliati))
+        sys.exit("Valori non coerenti con le capacità in parametri.yaml (percentuali della capacità; W1 e W3 per difetto; "
+                 "soglia di KEDA = μ1 × secondi di lavoro, per difetto):\n  " + "\n  ".join(sbagliati))
 
 
 def valori():
