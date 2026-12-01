@@ -48,8 +48,11 @@ HEAP_PREDEFINITO = "512m"
 # un errore e resta acceso a non fare niente. Provato su V2 satura (#127, 30/11/2026), gradino a 2500 ordini/s:
 #   timeout 2 s    → 4094 thread dopo 6 s, invii fermi dopo 4 s, processo acceso e inattivo
 #   timeout 0,5 s  → al massimo 3601 thread, tutte le 125 000 richieste inviate in 50 s, JMeter esce da solo
-# Le richieste in volo si stimano con ritmo × timeout (1250 nel secondo caso), ma i thread veri sono stati quasi il
-# triplo: la stima è larga. Per questo il limite è 1200, un terzo circa di quello che i thread permetterebbero.
+# Le richieste in attesa si stimano con ritmo × timeout (1250 nel secondo caso), ma il picco dei thread è stato 2,9 volte
+# più alto. Non so perché: la durata media di una richiesta era 0,36 s, sotto il timeout, e i thread sono arrivati a
+# raffiche (da qualche centinaio a quasi 2800 nel giro di pochi secondi); nella stessa prova il Mac ha anche finito le
+# porte per le connessioni (49 000 richieste su 125 000 non sono partite: «Can't assign requested address»).
+# Il limite 1200 è un margine su quel fattore: 1200 × 2,9 = 3480 thread, sotto 4096.
 LIMITE_RICHIESTE_APERTE = 1200
 
 
