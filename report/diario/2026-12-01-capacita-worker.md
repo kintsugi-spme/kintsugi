@@ -1,6 +1,6 @@
 # 2026-12-01 — Capacità di un worker (μ1) con 1, 3 e 10 worker, ritmi di W2 e soglia di KEDA
 
-**Chi:** Gianmarco · **Fase:** F4 · **Durata:** 2 h · **Issue:** #128 (capacità di un worker e con 1, 3 e 10 worker; soglia di KEDA e ritmi di W2) · **PR:** da aprire (impilata sulla #151, la PR della #127)
+**Chi:** Gianmarco · **Fase:** F4 · **Durata:** 2 h · **Issue:** #128 (capacità di un worker e con 1, 3 e 10 worker; soglia di KEDA e ritmi di W2) · **PR:** #152 (impilata sulla #151, la PR della #127)
 
 ## Cosa e perché
 
