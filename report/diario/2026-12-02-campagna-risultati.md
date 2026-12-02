@@ -1,6 +1,6 @@
 # 2026-12-02 — Campagna in ordine casuale e risultati.csv
 
-**Chi:** Francesco · **Fase:** F4 · **Durata:** 3 h · **Issue:** #126 · **PR:** vedi registro
+**Chi:** Francesco · **Fase:** F4 · **Durata:** 3 h · **Issue:** #126 · **PR:** #156 (impilata sulla #155)
 
 ## Cosa e perché
 
