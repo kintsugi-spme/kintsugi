@@ -109,6 +109,7 @@ carichi:
   ritmo_tolleranza_percentuale: 5        # il ritmo inviato dal client resta entro questo scarto da quello chiesto
   # Ritmi dei carichi in ordini al secondo, dalle capacità misurate qui sotto (D0022, issue #127): la percentuale scritta sopra,
   # arrotondata per difetto. docs/scripts/parametri.py controlla che i due gruppi di numeri restino coerenti.
+  # Approvati da Francesco il 02/12/2026, prima dei run della campagna (D0022 accettata).
   w1_ritmo_ordini_s: 27                  # 50 % della capacità più bassa (V3: 55)
   w3_ritmo_v1_ordini_s: 135              # 150 % della capacità di V1
   w3_ritmo_v2_ordini_s: 420              # 150 % della capacità di V2
@@ -123,9 +124,11 @@ capacita:
   # Soglia di CPU del computer (generatore e cluster stanno sullo stesso Mac): la media della CPU di tutti i core su una finestra
   # mobile di `cpu_finestra_s` secondi. Un run che la raggiunge non è valido (09-validita, D0022). Il 70 % è una scelta, non una misura:
   # il generatore ha tenuto il ritmo fino al 38 %, oltre non ci sono prove; il ritmo si controlla comunque in ogni run (D0022).
+  # Approvata da Francesco il 02/12/2026 (D0022 accettata).
   cpu_finestra_s: 10
   soglia_cpu_computer_percentuale: 70
   # Capacità misurate sul MacBook M5 il 30/11/2026, in ordini al secondo: l'ultimo gradino che regge, il più basso di due scalate.
+  # Approvate da Francesco il 02/12/2026 (D0022 accettata).
   capacita_v1_ordini_s: 90
   capacita_v2_ordini_s: 280
   capacita_v3_ordini_s: 55
