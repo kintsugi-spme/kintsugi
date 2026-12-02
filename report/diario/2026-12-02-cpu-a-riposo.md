@@ -1,6 +1,6 @@
 # 2026-12-02 — run.py: la CPU del Mac a riposo prima del reset
 
-**Chi:** Francesco · **Fase:** F4 · **Durata:** 1 h · **Issue:** #154 · **PR:** vedi registro
+**Chi:** Francesco · **Fase:** F4 · **Durata:** 1 h · **Issue:** #154 · **PR:** #155
 
 ## Cosa e perché
 
