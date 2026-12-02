@@ -134,12 +134,16 @@ class Campionatore:
                 try:
                     uscita = subprocess.run(["top", "-l", "2", "-s", "1", "-n", "0"], capture_output=True, text=True, timeout=10).stdout
                 except (OSError, subprocess.SubprocessError):
-                    continue
+                    uscita = ""
                 valori = uso_cpu(uscita)
-                if valori:
-                    scrittore.writerow([datetime.now(timezone.utc).isoformat(timespec="milliseconds"), valori[2], valori[0], valori[1]])
-                    f.flush()
-                    self.campioni += 1
+                if not valori:
+                    # `top` non ha dato un valore (è fallito, o non scrive «CPU usage», per esempio fuori da macOS): si riprova tra
+                    # un secondo, invece di rilanciarlo di continuo consumando proprio la CPU che si vuole misurare.
+                    self.fermo.wait(1)
+                    continue
+                scrittore.writerow([datetime.now(timezone.utc).isoformat(timespec="milliseconds"), valori[2], valori[0], valori[1]])
+                f.flush()
+                self.campioni += 1
 
     def avvia(self) -> None:
         self.filo.start()
@@ -282,14 +286,15 @@ def main() -> None:
     except (ErroreScalata, subprocess.SubprocessError, OSError, ValueError) as errore:
         sys.exit(f"errore: {errore}")
 
-    adesso = datetime.now(timezone.utc)
-    cartella = RADICE / "data" / a.ambiente / f"capacita-{a.versione}-{adesso:%Y%m%d-%H%M%S}"
-    cartella.mkdir(parents=True)
     computer = info_computer()
     try:
         avvisi = controlli_computer(computer, a.prova)
     except ErroreScalata as errore:
         sys.exit(f"errore: {errore}")
+    # La cartella si crea solo dopo i controlli sul Mac: se la scalata non parte, in data/ non resta una cartella vuota.
+    adesso = datetime.now(timezone.utc)
+    cartella = RADICE / "data" / a.ambiente / f"capacita-{a.versione}-{adesso:%Y%m%d-%H%M%S}"
+    cartella.mkdir(parents=True)
     meta = {"versione": a.versione, "gradini": ritmi, "durata_gradino_s": parametri["capacita"]["durata_gradino_s"],
             "assestamento_gradino_s": parametri["capacita"]["assestamento_gradino_s"], "nota": a.nota,
             "prova": a.prova, "computer": computer, "commit": info_commit(), "ts_inizio": adesso.isoformat(timespec="seconds"), "avvisi": avvisi}

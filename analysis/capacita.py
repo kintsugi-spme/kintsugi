@@ -17,7 +17,9 @@ versione ha retto quel ritmo.
                   si applica.
 
 **La capacità** è il ritmo dell'ultimo gradino che regge, contando dal più basso fino al primo che cede: i gradini sopra
-quello che cede non contano, perché partono da un sistema già in affanno (la coda di V3 non si è ancora svuotata).
+quello che cede non contano, perché partono da un sistema già in affanno (la coda di V3 non si è ancora svuotata). Se nel
+primo gradino che non regge a cedere è il generatore (il ritmo inviato non tiene), quel gradino non misura la versione, che
+potrebbe reggere di più: la scalata non dà una capacità e va rifatta.
 
 **Chi cede per primo** si cerca nel primo gradino che non regge, con regole in quest'ordine (D0022):
 il generatore non tiene il ritmo; un componente con la CPU al limite del pod (throttling di Kubernetes: i periodi in cui il
@@ -26,7 +28,8 @@ capacita.soglia_cpu_computer_percentuale; la coda cresce con i pod sotto
 il limite, cioè i worker (un ordine alla volta ciascuno, 1/S: D0018); richieste respinte con 503 con i pod sotto il limite,
 cioè il pool delle 5 connessioni al database di ogni copia dell'API (D0010); altrimenti «non determinato».
 
-Scrive anche `capacita.json` nella cartella, con tutti i numeri. Esce con codice 1 se i dati non tornano.
+Scrive anche `capacita.json` nella cartella, con tutti i numeri. Esce con codice 1 se i dati non tornano o se la scalata va
+rifatta.
 """
 
 import argparse
@@ -266,6 +269,12 @@ def capacita(gradini: list[Gradino]) -> tuple[float | None, Gradino | None]:
     return ultimo, None
 
 
+def da_rifare(primo_che_cede: Gradino | None) -> bool:
+    """Vero se nel primo gradino che non regge cede il generatore: quel gradino non misura la versione (D0022), che potrebbe
+    reggere di più, quindi la scalata non dà una capacità e va rifatta."""
+    return primo_che_cede is not None and not primo_che_cede.ritmo_ok
+
+
 def chi_cede(g: Gradino, soglia_cpu: float | None) -> str:
     """Il componente che cede per primo nel gradino `g`, con le regole di D0022 (nell'ordine)."""
     if not g.ritmo_ok:
@@ -333,6 +342,7 @@ def main() -> None:
     if (argomenti.cartella / "meta.json").is_file():
         meta = json.loads((argomenti.cartella / "meta.json").read_text(encoding="utf-8"))
     ultima, primo_che_cede = capacita(gradini)
+    rifare = da_rifare(primo_che_cede)
     print(f"scalata {meta.get('versione', '?')}  (profilo {nome}, {len(gradini)} gradini)")
     print("per gradino, dopo l'assestamento: ritmo inviato (richieste/s), scarto dal chiesto, richieste riuscite, secondi disponibili,")
     print(f"latenza mediana e al 99° percentile delle riuscite, CPU del Mac (media / picco: la media più alta su {parametri['capacita']['cpu_finestra_s']:g} s),")
@@ -344,15 +354,21 @@ def main() -> None:
     soglia_cpu = float(parametri["capacita"]["soglia_cpu_computer_percentuale"])
     cede = chi_cede(primo_che_cede, soglia_cpu) if primo_che_cede is not None else None
     print()
-    print("capacità     " + ("nessun gradino regge: il primo ritmo provato è già troppo alto" if ultima is None
-                              else f"{ultima:g} ordini/s (ultimo gradino che regge)"))
+    if rifare:
+        print(f"capacità     non misurata: a {primo_che_cede.ritmo_chiesto:g} ordini/s cede il generatore, non la versione, "
+              "che potrebbe reggere di più")
+    else:
+        print("capacità     " + ("nessun gradino regge: il primo ritmo provato è già troppo alto" if ultima is None
+                                  else f"{ultima:g} ordini/s (ultimo gradino che regge)"))
     print("cede         " + ("nessun gradino: la scalata non è arrivata al limite, la capacità è almeno quella dell'ultimo provato"
                               if primo_che_cede is None else f"{primo_che_cede.ritmo_chiesto:g} ordini/s: {cede}"))
     (argomenti.cartella / "capacita.json").write_text(json.dumps({
-        "versione": meta.get("versione"), "capacita_ordini_s": ultima,
+        "versione": meta.get("versione"), "capacita_ordini_s": None if rifare else ultima, "scalata_da_rifare": rifare,
         "primo_gradino_che_cede_ordini_s": primo_che_cede.ritmo_chiesto if primo_che_cede else None, "chi_cede": cede,
         "soglia_cpu": soglia_cpu, "gradini": [asdict(g) | {"regge": g.regge} for g in gradini]},
         indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    if rifare:
+        sys.exit("scalata da rifare: nel primo gradino che non regge ha ceduto il generatore, non la versione (D0022)")
 
 
 if __name__ == "__main__":

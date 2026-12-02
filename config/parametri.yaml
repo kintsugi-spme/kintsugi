@@ -125,7 +125,8 @@ capacita:
   assestamento_gradino_s: 10             # i primi secondi di ogni gradino non contano: il sistema si assesta sul ritmo nuovo
   crescita_coda_massima_percentuale: 2   # solo V3: la coda `ordini` non cresce più di così, in % del ritmo (i worker salvano almeno il 98%)
   # Soglia di CPU del computer (generatore e cluster stanno sullo stesso Mac): la media della CPU di tutti i core su una finestra
-  # mobile di `cpu_finestra_s` secondi. Un run che la raggiunge non misura più la versione (09-validita, D0022).
+  # mobile di `cpu_finestra_s` secondi. Un run che la raggiunge non è valido (09-validita, D0022). Il 70 % è una scelta, non una misura:
+  # il generatore ha tenuto il ritmo fino al 38 %, oltre non ci sono prove; il ritmo si controlla comunque in ogni run (D0022).
   cpu_finestra_s: 10
   soglia_cpu_computer_percentuale: 70
   # Capacità misurate sul MacBook M5 il 30/11/2026, in ordini al secondo: l'ultimo gradino che regge, il più basso di due scalate.
