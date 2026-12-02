@@ -1,0 +1,274 @@
+"""Prove di `campagna.py`: piano, seme, ripresa, run non validi in coda, con un esecutore finto.
+
+    pytest -q harness/campagna
+
+Nessun cluster, nessun `make` e nessun run.py: `Finto` dà a ogni run l'esito che la prova vuole e fa avanzare un
+orologio. I parametri sono scritti qui (in CI non c'è PyYAML); una prova legge il vero parametri.yaml, se PyYAML c'è.
+"""
+
+import json
+from pathlib import Path
+
+import pytest
+
+import campagna
+
+MATRICE = [
+    {"gruppo": "Senza guasti, W1", "ripetizioni": 2, "configurazioni": ["W1 V1", "W1 V2"]},
+    {"gruppo": "Con guasti", "ripetizioni": 3, "configurazioni": ["F1 V2", "F4 V3"]},
+]
+RUN = {"riscaldamento_min": 1, "riferimento_min": 1, "guasto_al_minuto": 2, "osservazione_dopo_ripristino_min": 2,
+       "ripristino_secondi_consecutivi": 5, "tetto_min": 10, "tetto_min_f6_e_w2": 15, "senza_guasti_min": 5}
+
+
+def parametri(matrice=MATRICE, ore=3, tentativi=3):
+    return {"matrice": matrice, "run": RUN,
+            "campagna": {"blocco_ore": ore, "run_di_controllo": "W1 V2", "tentativi_massimi": tentativi},
+            "tempi": {"soglia_secondo_disponibile_percentuale": 99, "timeout_client_s": 2},
+            "carichi": {"w1_ritmo_ordini_s": 27, "w3_ritmo_v1_ordini_s": 135, "w3_ritmo_v2_ordini_s": 420,
+                        "w3_ritmo_v3_ordini_s": 82},
+            "capacita": {"mu1_ordini_s": 17.7}}
+
+
+VALIDO = ("completato", True)
+
+
+class Finto(campagna.Esecutore):
+    """Ogni run dura 6 minuti. `esiti` dà, per configurazione (o per `n`, un run solo), gli esiti dei tentativi uno dopo
+    l'altro; finiti quelli, il run vale."""
+
+    def __init__(self, esiti=None, controllo=VALIDO, durata_s=360, make_rotto=False):
+        self.t = 1_796_000_000.0
+        self.esiti = {k: list(v) for k, v in (esiti or {}).items()}
+        self.controllo, self.durata_s, self.make_rotto = controllo, durata_s, make_rotto
+        self.lanciati: list[tuple[int, str, int]] = []  # (n, configurazione, ripetizione)
+        self.accese: list[str] = []
+        self.risultati_aggiornati = 0
+
+    def orologio(self):
+        return self.t
+
+    def accendi(self, versione):
+        if self.make_rotto:
+            raise campagna.ErroreCampagna(f"make {versione.lower()} è uscito con codice 2")
+        self.accese.append(versione)
+        self.t += 120
+
+    def esegui(self, r):
+        self.lanciati.append((r.n, r.configurazione, r.ripetizione))
+        self.t += self.durata_s
+        if r.controllo:
+            stato, criteri = self.controllo
+        else:
+            coda = self.esiti.get(r.n) if r.n in self.esiti else self.esiti.get(r.configurazione)
+            stato, criteri = coda.pop(0) if coda else VALIDO
+        codice = {"completato": 0, "completato con problemi": 1, "reset fallito": 2, "guasto fallito": 3,
+                  "CPU alta a riposo": 4}.get(stato, 1)
+        meta = {"stato": stato, "motivo": None if stato == "completato" else "un motivo",
+                "criteri_di_validita": None if criteri is None else {"valido": criteri}}
+        return campagna.esito_da_meta(f"run-{len(self.lanciati)}", codice, meta)
+
+    def aggiorna_risultati(self):
+        self.risultati_aggiornati += 1
+
+
+def nuova(tmp_path, p=None, esecutore=None, seme=7):
+    c = campagna.Campagna(tmp_path / "campagna.json", p or parametri(), esecutore or Finto())
+    c.crea(seme)
+    return c
+
+
+# --- il piano --------------------------------------------------------------------------------------------------------
+
+def test_il_piano_ha_ripetizioni_per_configurazioni_run_come_run_totali():
+    piano = campagna.costruisci_piano(MATRICE)
+    assert len(piano) == campagna.run_totali(MATRICE) == 2 * 2 + 3 * 2
+    assert [r.n for r in piano] == list(range(1, 11))
+    assert [(r.configurazione, r.ripetizione) for r in piano[:3]] == [("W1 V1", 1), ("W1 V1", 2), ("W1 V2", 1)]
+
+
+def test_le_configurazioni_si_leggono_come_guasto_o_carico_piu_versione_e_variante():
+    assert campagna.leggi_configurazione("F1 V2") == ("V2", "W1", "F1", None)  # i guasti stanno sotto W1
+    assert campagna.leggi_configurazione("W3 V1") == ("V1", "W3", None, None)
+    assert campagna.leggi_configurazione("W2 V3 1 worker") == ("V3", "W2", None, "1 worker")
+    assert campagna.leggi_configurazione("F7 V2 sonde standard") == ("V2", "W1", "F7", "sonde standard")
+    with pytest.raises(campagna.ErroreCampagna):
+        campagna.leggi_configurazione("V2")
+    with pytest.raises(campagna.ErroreCampagna):
+        campagna.leggi_configurazione("X1 V2")
+
+
+def test_il_piano_della_vera_matrice_ha_run_totali_run():
+    yaml = pytest.importorskip("yaml")  # in CI non c'è: la prova gira dove c'è PyYAML
+    dati = yaml.safe_load((Path(campagna.PARAMETRI)).read_text(encoding="utf-8"))
+    piano = campagna.costruisci_piano(dati["matrice"])
+    assert len(piano) == campagna.run_totali(dati["matrice"]) == 220
+    assert len({(r.configurazione, r.ripetizione) for r in piano}) == 220
+
+
+def test_con_lo_stesso_seme_lo_stesso_ordine_con_un_altro_seme_no():
+    piano = campagna.costruisci_piano(MATRICE)
+    assert campagna.mescola(piano, 42) == campagna.mescola(piano, 42)
+    assert campagna.mescola(piano, 42) != campagna.mescola(piano, 43)
+    assert sorted(campagna.mescola(piano, 42)) == list(range(1, 11))  # tutti, una volta sola
+
+
+def test_il_seme_e_l_ordine_sono_salvati_nel_file_della_campagna(tmp_path):
+    c = nuova(tmp_path, seme=12345)
+    salvato = json.loads((tmp_path / "campagna.json").read_text(encoding="utf-8"))
+    assert salvato["seme"] == 12345 and salvato["run_totali"] == 10
+    assert salvato["coda"] == campagna.mescola(campagna.costruisci_piano(MATRICE), 12345)
+    with pytest.raises(campagna.ErroreCampagna, match="una volta sola"):
+        c.crea(99)
+
+
+def test_una_campagna_con_un_altra_matrice_non_si_riapre(tmp_path):
+    nuova(tmp_path)
+    altra = parametri(matrice=MATRICE[:1])
+    with pytest.raises(campagna.ErroreCampagna, match="non è più quella"):
+        campagna.Campagna(tmp_path / "campagna.json", altra, Finto()).apri()
+
+
+def test_ritmo_e_argomenti_di_run_py_vengono_dai_parametri():
+    p = parametri()
+    w3 = campagna.RunDelPiano(1, "g", "W3 V2", 4, "V2", "W3", None, None)
+    assert campagna.argomenti_di_run(w3, p, "locale") == ["--versione", "V2", "--carico", "W3", "--ripetizione", "4",
+                                                          "--ambiente", "locale", "--ritmo", "420"]
+    f1 = campagna.RunDelPiano(2, "g", "F1 V2", 1, "V2", "W1", "F1", None)
+    assert campagna.argomenti_di_run(f1, p, "locale")[-4:] == ["--guasto", "F1", "--ritmo", "27"]
+    w2 = campagna.RunDelPiano(3, "g", "W2 V3 3 worker", 1, "V3", "W2", None, "3 worker")
+    assert campagna.argomenti_di_run(w2, p, "locale")[-2:] == ["--mu1", "17.7"]
+
+
+def test_quello_che_run_py_non_fa_ancora_si_dice_con_il_motivo():
+    p = parametri()
+    def motivo(testo):
+        return campagna.perche_non_si_lancia(campagna.RunDelPiano(1, "g", testo, 1, *campagna.leggi_configurazione(testo)), p)
+    assert motivo("F1 V2") is None and motivo("W2 V3 3 worker") is None and motivo("F7 V2 sonde veloci") is None
+    assert "V4a" in motivo("F4 V4a") and "#129" in motivo("F4 V4a")
+    assert "1 worker" in motivo("W2 V3 1 worker")
+    assert "sonde standard" in motivo("F7 V2 sonde standard")
+
+
+# --- i blocchi ---------------------------------------------------------------------------------------------------------
+
+def test_un_blocco_fa_il_controllo_e_poi_i_run_nell_ordine_della_coda(tmp_path):
+    amb = Finto()
+    c = nuova(tmp_path, esecutore=amb)
+    ordine = list(c.stato["coda"])
+    motivo = c.blocco()
+    assert motivo == "campagna finita: la coda è vuota"
+    assert amb.lanciati[0] == (0, "W1 V2", 0)  # il run di controllo, ripetizione 0
+    assert [n for n, _, _ in amb.lanciati[1:]] == ordine
+    assert c.stato["coda"] == [] and sorted(c.fatti()) == list(range(1, 11))
+    assert amb.accese[0] == "V2" and amb.risultati_aggiornati == 1
+    # la versione si ricrea solo quando cambia da un run al successivo
+    versioni = ["V2"] + [c.piano[n].versione for n in ordine]
+    assert len(amb.accese) == 1 + sum(1 for a, b in zip(versioni, versioni[1:]) if a != b)
+
+
+def test_dopo_le_ore_del_blocco_non_parte_un_run_nuovo_e_il_blocco_dopo_riprende(tmp_path):
+    amb = Finto()  # 2 minuti per make, 6 per run: in 0,5 ore stanno il controllo e qualche run
+    c = nuova(tmp_path, p=parametri(ore=0.5), esecutore=amb)
+    motivo = c.blocco()
+    fatti_primo = c.fatti()
+    assert motivo.startswith("blocco finito: passate 0.5 ore") and 0 < len(fatti_primo) < 10
+    # ripresa: un altro lancio, dal file salvato, comincia dal primo run della coda
+    amb2 = Finto()
+    ripresa = campagna.Campagna(tmp_path / "campagna.json", parametri(ore=10), amb2)
+    ripresa.apri()
+    primo_in_coda = ripresa.stato["coda"][0]
+    assert ripresa.blocco() == "campagna finita: la coda è vuota"
+    assert amb2.lanciati[0][0] == 0 and amb2.lanciati[1][0] == primo_in_coda  # di nuovo il controllo, poi la coda
+    assert sorted(ripresa.fatti()) == list(range(1, 11)) and len(ripresa.stato["blocchi"]) == 2
+
+
+def test_un_run_non_valido_torna_in_fondo_alla_coda_e_si_ripete(tmp_path):
+    amb = Finto(esiti={"F1 V2": [("completato con problemi", False)]})  # il primo tentativo di un F1 V2 non vale (CPU)
+    c = nuova(tmp_path, esecutore=amb)
+    primo_f1 = next(n for n in c.stato["coda"] if c.piano[n].configurazione == "F1 V2")
+    assert c.blocco() == "campagna finita: la coda è vuota"
+    tentativi = [e for e in c.stato["eseguiti"] if e["n"] == primo_f1]
+    assert [e["valido"] for e in tentativi] == [False, True]
+    assert [n for n, _, _ in amb.lanciati][-1] == primo_f1  # rifatto per ultimo: era in fondo alla coda
+    assert sorted(c.fatti()) == list(range(1, 11))
+
+
+def test_reset_fallito_e_guasto_fallito_si_ripetono_come_i_non_validi():
+    for stato in ("reset fallito", "guasto fallito"):
+        assert campagna.da_ripetere(campagna.esito_da_meta("r", 2, {"stato": stato}))
+    assert campagna.da_ripetere(campagna.esito_da_meta("r", 1, {"stato": "completato con problemi",
+                                                                 "criteri_di_validita": {"valido": False}}))
+    assert not campagna.da_ripetere(campagna.esito_da_meta("r", 0, {"stato": "completato", "criteri_di_validita": {"valido": True}}))
+
+
+def test_al_terzo_tentativo_non_valido_dello_stesso_run_la_campagna_si_ferma(tmp_path):
+    n = next(r.n for r in campagna.costruisci_piano(MATRICE) if r.configurazione == "F4 V3")
+    amb = Finto(esiti={n: [("reset fallito", None)] * 3})
+    c = nuova(tmp_path, esecutore=amb)
+    motivo = c.blocco()
+    assert motivo.startswith("fermata: il run n.") and "da 3 tentativi" in motivo and "qualcosa non va" in motivo
+    bloccato = c.stato["coda"][0]
+    assert c.piano[bloccato].configurazione == "F4 V3" and c.tentativi(bloccato) == 3
+
+
+@pytest.mark.parametrize("stato,criteri,parola", [
+    ("CPU alta a riposo", None, "CPU alta a riposo"),       # codice 4: si chiudono le applicazioni e si rilancia
+    ("errore", None, "errore"),                             # run.py si è interrotto
+    ("completato con problemi", True, "completato con problemi"),  # esportazione con anomalie, criteri rispettati
+    ("completato", None, "completato"),                     # validita.py non ha scritto i criteri
+])
+def test_un_run_da_esaminare_ferma_la_campagna_e_resta_il_primo_della_coda(tmp_path, stato, criteri, parola):
+    c = nuova(tmp_path, esecutore=Finto(esiti={cfg: [(stato, criteri)] for cfg in ("W1 V1", "W1 V2", "F1 V2", "F4 V3")}))
+    primo = c.stato["coda"][0]
+    motivo = c.blocco()
+    assert motivo.startswith("fermata: il run run-2 va esaminato") and parola in motivo
+    assert c.stato["coda"][0] == primo and c.fatti() == []
+
+
+def test_un_run_di_controllo_non_valido_ferma_il_blocco_prima_della_matrice(tmp_path):
+    amb = Finto(controllo=("completato con problemi", False))
+    c = nuova(tmp_path, esecutore=amb)
+    coda = list(c.stato["coda"])
+    motivo = c.blocco()
+    assert motivo.startswith("fermata: il run di controllo") and len(amb.lanciati) == 1
+    assert c.stato["coda"] == coda
+    assert c.stato["eseguiti"][0]["n"] == 0 and not c.stato["eseguiti"][0]["valido"]
+
+
+def test_un_blocco_si_ferma_prima_di_un_run_che_run_py_non_sa_ancora_fare(tmp_path):
+    matrice = [{"gruppo": "V4", "ripetizioni": 2, "configurazioni": ["F4 V4a"]}]
+    amb = Finto()
+    c = nuova(tmp_path, p=parametri(matrice=matrice), esecutore=amb)
+    motivo = c.blocco()
+    assert "non si può ancora lanciare" in motivo and "#129" in motivo
+    assert amb.lanciati == [(0, "W1 V2", 0)]  # solo il controllo
+
+
+def test_se_make_non_riesce_il_blocco_si_ferma_e_lo_scrive(tmp_path):
+    c = nuova(tmp_path, esecutore=Finto(make_rotto=True))
+    motivo = c.blocco()
+    assert "make v2" in motivo
+    salvato = json.loads((tmp_path / "campagna.json").read_text(encoding="utf-8"))
+    assert salvato["blocchi"][0]["motivo"] == motivo and salvato["blocchi"][0]["fine"]
+
+
+def test_il_file_della_campagna_si_riscrive_dopo_ogni_run(tmp_path):
+    class Contatore(Finto):
+        def esegui(self, r):
+            if r.n:  # quando parte un run della matrice, il file ha già il run prima
+                salvato = json.loads((tmp_path / "campagna.json").read_text(encoding="utf-8"))
+                self.visti.append(len(salvato["eseguiti"]))
+            return super().esegui(r)
+    amb = Contatore()
+    amb.visti = []
+    nuova(tmp_path, esecutore=amb).blocco()
+    assert amb.visti == list(range(1, 11))  # 1 = il controllo, poi uno in più a ogni run
+
+
+def test_a_coda_vuota_un_blocco_non_fa_nulla(tmp_path):
+    amb = Finto()
+    c = nuova(tmp_path, esecutore=amb)
+    c.blocco()
+    lanciati = len(amb.lanciati)
+    assert c.blocco() == "campagna finita: la coda è vuota" and len(amb.lanciati) == lanciati
