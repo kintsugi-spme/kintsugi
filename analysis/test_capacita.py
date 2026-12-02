@@ -112,6 +112,13 @@ def test_se_nel_primo_gradino_che_cede_cede_il_generatore_la_scalata_va_rifatta(
     assert capacita.da_rifare(capacita.capacita(misura(tmp_path))[1])
 
 
+def test_una_prova_o_il_risparmio_energetico_acceso_a_fine_rendono_la_misura_non_valida():
+    assert capacita.problemi_del_mac({"prova": False, "risparmio_energetico_a_fine": False}) == []
+    assert capacita.problemi_del_mac({}) == []  # un meta.json di prima, senza i campi
+    assert "--prova" in capacita.problemi_del_mac({"prova": True})[0]
+    assert "risparmio energetico" in capacita.problemi_del_mac({"risparmio_energetico_a_fine": True})[0]
+
+
 def test_se_cede_la_versione_o_nessun_gradino_la_scalata_non_va_rifatta(tmp_path):
     scrivi_scalata(tmp_path, [10, 20], esito=lambda r, k, t: "503" if r == 20 else "201")
     assert not capacita.da_rifare(capacita.capacita(misura(tmp_path))[1])
@@ -256,6 +263,20 @@ def test_da_riga_di_comando_se_cede_il_generatore_non_c_e_capacita_ed_esce_con_c
     dati = json.loads((tmp_path / "capacita.json").read_text(encoding="utf-8"))
     assert dati["capacita_ordini_s"] is None and dati["scalata_da_rifare"] is True
     assert dati["primo_gradino_che_cede_ordini_s"] == 40 and dati["chi_cede"].startswith("il generatore")
+
+
+def test_da_riga_di_comando_una_scalata_con_il_risparmio_energetico_acceso_a_fine_non_vale(tmp_path, monkeypatch, capsys):
+    pytest.importorskip("yaml")  # il comando legge config/parametri.yaml; nella CI di questo job PyYAML non c'è
+    scrivi_scalata(tmp_path, [10, 20, 40], esito=lambda r, k, t: "503" if r == 40 and k % 2 == 0 else "201")
+    (tmp_path / "meta.json").write_text(json.dumps({"versione": "V2", "prova": False, "risparmio_energetico_a_fine": True}),
+                                        encoding="utf-8")
+    monkeypatch.setattr("sys.argv", ["capacita.py", str(tmp_path)])
+    with pytest.raises(SystemExit, match="la scalata non vale: il risparmio energetico"):
+        capacita.main()
+    uscita = capsys.readouterr().out
+    assert "capacità     20 ordini/s" in uscita and "non vale     il risparmio energetico" in uscita
+    dati = json.loads((tmp_path / "capacita.json").read_text(encoding="utf-8"))
+    assert dati["valida"] is False and dati["capacita_ordini_s"] == 20 and len(dati["problemi"]) == 1
 
 
 def test_una_crescita_della_coda_tra_il_2_e_il_5_per_cento_fa_cedere_il_gradino(tmp_path):

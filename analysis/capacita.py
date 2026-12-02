@@ -28,8 +28,12 @@ capacita.soglia_cpu_computer_percentuale; la coda cresce con i pod sotto
 il limite, cioè i worker (un ordine alla volta ciascuno, 1/S: D0018); richieste respinte con 503 con i pod sotto il limite,
 cioè il pool delle 5 connessioni al database di ogni copia dell'API (D0010); altrimenti «non determinato».
 
-Scrive anche `capacita.json` nella cartella, con tutti i numeri. Esce con codice 1 se i dati non tornano o se la scalata va
-rifatta.
+**La scalata non vale** se `meta.json` dice che è una prova dello strumento (`--prova`, che parte anche con il risparmio
+energetico acceso) o che il risparmio energetico si è acceso durante la scalata: sono le condizioni per cui scalata.py
+rifiuta di partire. I numeri si stampano lo stesso, con il motivo.
+
+Scrive anche `capacita.json` nella cartella, con tutti i numeri. Esce con codice 1 se i dati non tornano, se la scalata va
+rifatta o se non vale.
 """
 
 import argparse
@@ -269,6 +273,18 @@ def capacita(gradini: list[Gradino]) -> tuple[float | None, Gradino | None]:
     return ultimo, None
 
 
+def problemi_del_mac(meta: dict) -> list[str]:
+    """Perché una misura non vale per come stava il Mac, da `meta.json` (scritto da scalata.py o da svuotamento.py): una prova
+    dello strumento (`--prova`, che parte anche con il risparmio energetico acceso) o il risparmio energetico acceso durante la
+    misura. Sono le condizioni per cui gli script rifiutano di partire. Un `meta.json` senza questi campi non dà problemi."""
+    problemi = []
+    if meta.get("prova"):
+        problemi.append("è una prova dello strumento (--prova): i numeri non valgono")
+    if meta.get("risparmio_energetico_a_fine"):
+        problemi.append("il risparmio energetico del Mac si è acceso durante la misura: i numeri non valgono")
+    return problemi
+
+
 def da_rifare(primo_che_cede: Gradino | None) -> bool:
     """Vero se nel primo gradino che non regge cede il generatore: quel gradino non misura la versione (D0022), che potrebbe
     reggere di più, quindi la scalata non dà una capacità e va rifatta."""
@@ -343,6 +359,7 @@ def main() -> None:
         meta = json.loads((argomenti.cartella / "meta.json").read_text(encoding="utf-8"))
     ultima, primo_che_cede = capacita(gradini)
     rifare = da_rifare(primo_che_cede)
+    non_vale = problemi_del_mac(meta)
     print(f"scalata {meta.get('versione', '?')}  (profilo {nome}, {len(gradini)} gradini)")
     print("per gradino, dopo l'assestamento: ritmo inviato (richieste/s), scarto dal chiesto, richieste riuscite, secondi disponibili,")
     print(f"latenza mediana e al 99° percentile delle riuscite, CPU del Mac (media / picco: la media più alta su {parametri['capacita']['cpu_finestra_s']:g} s),")
@@ -362,13 +379,18 @@ def main() -> None:
                                   else f"{ultima:g} ordini/s (ultimo gradino che regge)"))
     print("cede         " + ("nessun gradino: la scalata non è arrivata al limite, la capacità è almeno quella dell'ultimo provato"
                               if primo_che_cede is None else f"{primo_che_cede.ritmo_chiesto:g} ordini/s: {cede}"))
+    for problema in non_vale:
+        print(f"non vale     {problema}")
     (argomenti.cartella / "capacita.json").write_text(json.dumps({
         "versione": meta.get("versione"), "capacita_ordini_s": None if rifare else ultima, "scalata_da_rifare": rifare,
+        "valida": not non_vale, "problemi": non_vale,
         "primo_gradino_che_cede_ordini_s": primo_che_cede.ritmo_chiesto if primo_che_cede else None, "chi_cede": cede,
         "soglia_cpu": soglia_cpu, "gradini": [asdict(g) | {"regge": g.regge} for g in gradini]},
         indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     if rifare:
         sys.exit("scalata da rifare: nel primo gradino che non regge ha ceduto il generatore, non la versione (D0022)")
+    if non_vale:
+        sys.exit("la scalata non vale: " + "; ".join(non_vale))
 
 
 if __name__ == "__main__":

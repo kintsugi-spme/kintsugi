@@ -17,7 +17,9 @@ i worker non aspettano nessuno, e il limite dell'API non conta. Vale solo se:
                             carichi.ritmo_tolleranza_percentuale dalla media: altrimenti la media nasconde una discesa;
     il computer regge       la CPU del computer, in media su capacita.cpu_finestra_s secondi, resta sotto
                             capacita.soglia_cpu_computer_percentuale (D0022);
-    nessun riavvio          nessun pod si è riavviato durante la misura.
+    nessun riavvio          nessun pod si è riavviato durante la misura;
+    il Mac era a posto      non è una prova dello strumento (`--prova`) e il risparmio energetico non si è acceso durante la
+                            misura (`meta.json`, come in capacita.py).
 
 **Più cartelle** danno il riepilogo: per ogni numero di worker i valori misurati e quello che vale, il più basso (come per le
 capacità di D0022); μ1 è quello con un worker. Con k worker la capacità aspettata è k·μ1: se è più bassa oltre la
@@ -86,6 +88,7 @@ def analizza(cartella: Path, parametri: dict) -> Misura:
         if chiave not in meta:
             raise ErroreDati(f"{cartella / 'meta.json'}: manca «{chiave}»")
     m = Misura(cartella=cartella.name, lavoratori=int(meta["lavoratori"]))
+    m.problemi.extend(capacita.problemi_del_mac(meta))
     inizio = math.ceil(fermo.istante(meta["ts_pronti_db"], "meta.json, ts_pronti_db")) + int(cap["svuotamento_assestamento_s"])
     durata = int(cap["svuotamento_finestra_s"])
     fine = inizio + durata
