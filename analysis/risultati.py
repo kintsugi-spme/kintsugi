@@ -1,0 +1,218 @@
+"""Una riga per run in `risultati.csv` (issue #126): quello che serve all'analisi della campagna (fase F7).
+
+    python analysis/risultati.py data/locale                 scrive data/locale/risultati.csv
+    python analysis/risultati.py data/locale --uscita x.csv
+
+Guarda le cartelle dei run (quelle con un `meta.json` di harness/run/run.py: versione, carico e ripetizione; le
+scalate e gli svuotamenti delle misure di capacità no) e per ognuna scrive:
+
+    run_id, versione, guasto, carico, ripetizione     da meta.json; ripetizione 0 = run di controllo (D0025)
+    stato, valido, motivo                             valido: stato `completato` e `criteri_di_validita.valido`
+    fermo_accettazione_s, fermo_completamento_s       dal guasto al ripristino, con le regole di analysis/fermo.py;
+                                                      vuoti senza guasto o se il ripristino non c'è
+    ripristinato_accettazione, _completamento         1 o 0 (0: il log finisce prima del ripristino); vuoti senza guasto
+    ordini_inviati, ordini_falliti, ordini_persi,     le categorie di analysis/categorie.py (falliti: rifiutati e mai
+    ordini_in_dead_letter, ordini_dopo_timeout,       salvati; dopo_timeout: rifiutati al client ma salvati) e gli
+    duplicati                                         arrivi doppi
+    mediana_end_to_end_s, mediana_latenza_client_s    nel minuto di riferimento (da `run.riscaldamento_min` a
+                                                      `riscaldamento_min + riferimento_min` dalla prima richiesta, prima
+                                                      del guasto): gli ordini inviati in quel minuto, end-to-end da
+                                                      ricezione a scrittura (db.csv), latenza del client solo per le
+                                                      richieste accettate (2xx: un 503 risponde subito e la abbasserebbe)
+    worker_secondi_w2                                 solo W2: i worker pronti (kube_deployment_status_replicas_ready)
+                                                      sommati nel tempo, dall'inizio del picco per
+                                                      `carichi.w2_finestra_costo_min` minuti (prometheus.csv)
+
+Un valore che non si può calcolare (file mancante, dati che non tornano) resta vuoto e il perché va in `problemi`.
+Esce con codice 1 se un run valido ha un problema: va guardato prima di usare i numeri.
+"""
+
+import argparse
+import csv
+import json
+import statistics
+import sys
+from pathlib import Path
+
+import capacita
+import fermo
+from categorie import (COMPLETATO_DOPO_TIMEOUT, FALLITO, IN_DEAD_LETTER, PERSO, ErroreDati, classifica, esito_positivo,
+                       leggi_colonne, normalizza)
+
+COLONNE = ["run_id", "versione", "guasto", "carico", "ripetizione", "stato", "valido", "motivo",
+           "fermo_accettazione_s", "ripristinato_accettazione", "fermo_completamento_s", "ripristinato_completamento",
+           "ordini_inviati", "ordini_falliti", "ordini_persi", "ordini_in_dead_letter", "ordini_dopo_timeout", "duplicati",
+           "mediana_end_to_end_s", "mediana_latenza_client_s", "worker_secondi_w2", "problemi"]
+WORKER_PRONTI = "kube_deployment_status_replicas_ready"
+
+
+def e_un_run(meta: dict) -> bool:
+    """Le cartelle di run.py: hanno versione, carico e ripetizione (le misure di capacità no)."""
+    return isinstance(meta, dict) and {"versione", "carico", "ripetizione"} <= meta.keys() and isinstance(meta["carico"], dict)
+
+
+def istante_di(meta: dict, chiave: str) -> float | None:
+    try:
+        return fermo.istante(meta[chiave], f"meta.json, {chiave}")
+    except (KeyError, ErroreDati):
+        return None
+
+
+def fermo_accettazione(cartella: Path, secondi: int, soglia: float) -> dict:
+    """Fermo e ripristino dell'accettazione (client.csv, istante del guasto del computer), come fermo.py."""
+    guasto = fermo.leggi_guasto(cartella)
+    t_r = fermo.ripristino(fermo.leggi_richieste(cartella), guasto["ts_guasto"], secondi, soglia)
+    return {"ripristinato_accettazione": int(t_r is not None),
+            "fermo_accettazione_s": None if t_r is None else round(t_r - guasto["ts_guasto"], 3)}
+
+
+def fermo_completamento(cartella: Path, secondi: int, soglia: float, limite_s: float) -> dict:
+    """Fermo e ripristino del completamento (db.csv, istante del guasto del cluster), come fermo.py."""
+    guasto = fermo.leggi_guasto(cartella)
+    ordini = fermo.leggi_ordini(cartella, guasto["ts_nodo"] - guasto["ts_guasto"])
+    fermo.controlla_ordini(ordini, guasto["ts_nodo"])
+    t_c = fermo.ripristino(fermo.completamento(ordini, limite_s), guasto["ts_nodo"], secondi, soglia)
+    return {"ripristinato_completamento": int(t_c is not None),
+            "fermo_completamento_s": None if t_c is None else round(t_c - guasto["ts_nodo"], 3)}
+
+
+def conteggi(cartella: Path) -> dict:
+    righe, anomalie = classifica(cartella)
+    if anomalie:
+        raise ErroreDati(f"categorie: {len(anomalie)} anomalie (la prima: {anomalie[0]})")
+    quanti = {c: 0 for c in (FALLITO, PERSO, IN_DEAD_LETTER, COMPLETATO_DOPO_TIMEOUT)}
+    for r in righe:
+        if r["categoria"] in quanti:
+            quanti[r["categoria"]] += 1
+    return {"ordini_inviati": len(righe), "ordini_falliti": quanti[FALLITO], "ordini_persi": quanti[PERSO],
+            "ordini_in_dead_letter": quanti[IN_DEAD_LETTER], "ordini_dopo_timeout": quanti[COMPLETATO_DOPO_TIMEOUT],
+            "duplicati": sum(r["duplicati"] for r in righe)}
+
+
+def mediane_di_riferimento(cartella: Path, t0: float, run: dict) -> dict:
+    """End-to-end e latenza del client degli ordini inviati nel minuto di riferimento (istanti del client)."""
+    da = t0 + 60 * float(run["riscaldamento_min"])
+    a = da + 60 * float(run["riferimento_min"])
+    nel_minuto = {}
+    latenze = []
+    for r in leggi_colonne(cartella / "client.csv", ["ts_invio", "id", "esito", "tempo_risposta_s"]):
+        if da <= fermo.istante(r["ts_invio"], "client.csv, ts_invio") < a:
+            nel_minuto[normalizza(r["id"])] = r
+            if esito_positivo(r["esito"]):
+                latenze.append(fermo.durata(r["tempo_risposta_s"]))
+    end_to_end = [fermo.istante(r["ts_scrittura"], "db.csv, ts_scrittura") - fermo.istante(r["ts_ricezione"], "db.csv, ts_ricezione")
+                  for r in leggi_colonne(cartella / "db.csv", ["id", "ts_ricezione", "ts_scrittura"]) if normalizza(r["id"]) in nel_minuto]
+    if not nel_minuto:
+        raise ErroreDati("nessuna richiesta nel minuto di riferimento")
+    return {"mediana_end_to_end_s": round(statistics.median(end_to_end), 4) if end_to_end else None,
+            "mediana_latenza_client_s": round(statistics.median(latenze), 4) if latenze else None}
+
+
+def integrale(punti: list[tuple[float, float]], da: float, a: float, passo_s: float) -> float:
+    """Somma nel tempo di una serie a gradini (ogni valore vale fino al campione dopo) tra `da` e `a`. I campioni devono
+    coprire l'intervallo, con al più un passo di Prometheus mancante ai due capi."""
+    if not punti or punti[0][0] > da + passo_s or punti[-1][0] < a - passo_s:
+        raise ErroreDati(f"prometheus.csv non copre la finestra del costo ({len(punti)} campioni)")
+    totale = 0.0
+    for (t, v), (t_dopo, _) in zip(punti, [*punti[1:], (max(a, punti[-1][0]), None)]):
+        inizio, fine = max(t, da), min(t_dopo, a)
+        if fine > inizio:
+            totale += v * (fine - inizio)
+    if punti[0][0] > da:  # prima del primo campione vale il primo valore (al più un passo)
+        totale += punti[0][1] * (punti[0][0] - da)
+    return totale
+
+
+def worker_secondi(cartella: Path, t0: float, carichi: dict, passo_s: float) -> float:
+    serie = capacita.leggi_prometheus(cartella)
+    pronti = [punti for (metrica, testo), punti in serie.items()
+              if metrica == WORKER_PRONTI and capacita.etichette(testo).get("deployment") == "worker"]
+    if len(pronti) != 1:
+        raise ErroreDati(f"prometheus.csv: {len(pronti)} serie di {WORKER_PRONTI} per il deployment worker, ne serve una")
+    da = t0 + 60 * float(carichi["w2_inizio_picco_minuto"])
+    return round(integrale(pronti[0], da, da + 60 * float(carichi["w2_finestra_costo_min"]), passo_s), 1)
+
+
+def riga_del_run(cartella: Path, meta: dict, parametri: dict) -> dict:
+    criteri = meta.get("criteri_di_validita")
+    valido = meta.get("stato") == "completato" and isinstance(criteri, dict) and criteri.get("valido") is True
+    motivo = meta.get("motivo") or ("; ".join(criteri.get("motivi") or []) if isinstance(criteri, dict) else None)
+    riga = dict.fromkeys(COLONNE)
+    riga |= {"run_id": cartella.name, "versione": meta["versione"], "guasto": meta.get("guasto") or "",
+             "carico": meta["carico"].get("nome"), "ripetizione": meta["ripetizione"], "stato": meta.get("stato"),
+             "valido": int(valido), "motivo": motivo or ""}
+    problemi = []
+    t0 = istante_di(meta, "carico_t0")
+    tempi, run = parametri["tempi"], parametri["run"]
+
+    def prova(cosa: str, calcolo) -> None:
+        try:
+            riga.update(calcolo())
+        except (ErroreDati, OSError, ValueError, KeyError, statistics.StatisticsError) as errore:
+            problemi.append(f"{cosa}: {errore}")
+
+    if meta.get("guasto"):
+        secondi, soglia = int(run["ripristino_secondi_consecutivi"]), float(tempi["soglia_secondo_disponibile_percentuale"])
+        prova("fermo dell'accettazione", lambda: fermo_accettazione(cartella, secondi, soglia))
+        prova("fermo del completamento", lambda: fermo_completamento(cartella, secondi, soglia, float(tempi["limite_completamento_s"])))
+    prova("categorie", lambda: conteggi(cartella))
+    if t0 is None:
+        problemi.append("mediane: meta.json non ha carico_t0")
+    else:
+        prova("mediane", lambda: mediane_di_riferimento(cartella, t0, run))
+        if riga["carico"] == "W2":
+            prova("worker", lambda: {"worker_secondi_w2": worker_secondi(
+                cartella, t0, parametri["carichi"], float(parametri["osservabilita"]["intervallo_raccolta_s"]))})
+    riga["problemi"] = "; ".join(problemi)
+    return riga
+
+
+def raccogli(cartella_dati: Path, parametri: dict) -> list[dict]:
+    righe = []
+    for cartella in sorted(p for p in cartella_dati.iterdir() if p.is_dir()):
+        try:
+            meta = json.loads((cartella / "meta.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if e_un_run(meta):
+            righe.append(riga_del_run(cartella, meta, parametri))
+    return righe
+
+
+def scrivi(righe: list[dict], uscita: Path) -> None:
+    with open(uscita, "w", newline="", encoding="utf-8") as f:
+        scrittore = csv.DictWriter(f, fieldnames=COLONNE)
+        scrittore.writeheader()
+        for r in righe:
+            scrittore.writerow({c: "" if r.get(c) is None else r.get(c) for c in COLONNE})
+
+
+def leggi_parametri() -> dict:
+    try:
+        import yaml
+    except ImportError:
+        sys.exit("serve PyYAML per leggere config/parametri.yaml: pip install pyyaml")
+    with open(Path(__file__).resolve().parents[1] / "config" / "parametri.yaml", encoding="utf-8") as f:
+        return yaml.safe_load(f)
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("cartella", type=Path, help="la cartella dei run (data/<ambiente>)")
+    parser.add_argument("--uscita", type=Path, default=None, help="predefinito: risultati.csv nella cartella")
+    a = parser.parse_args(argv)
+    if not a.cartella.is_dir():
+        sys.exit(f"errore: {a.cartella} non è una cartella")
+    righe = raccogli(a.cartella, leggi_parametri())
+    uscita = a.uscita or a.cartella / "risultati.csv"
+    scrivi(righe, uscita)
+    validi = [r for r in righe if r["valido"]]
+    print(f"{len(righe)} run, {len(validi)} validi; una riga per run in {uscita}")
+    da_guardare = [r for r in validi if r["problemi"]]
+    for r in da_guardare:
+        print(f"ATTENZIONE {r['run_id']} è valido ma: {r['problemi']}", file=sys.stderr)
+    sys.exit(1 if da_guardare else 0)
+
+
+if __name__ == "__main__":
+    main()
