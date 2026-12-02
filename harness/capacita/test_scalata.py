@@ -134,3 +134,19 @@ def test_un_problema_che_non_passa_da_solo_non_si_aspetta():
     with pytest.raises(scalata.ErroreScalata, match="2 riavvii"):
         scalata.controlla_partenza(kubectl, "V3", orologio=orologio, dormi=orologio.dormi)
     assert orologio.t == 0
+
+
+@pytest.mark.parametrize("computer, messaggio", [
+    ({"risparmio_energetico": True, "alimentazione": "rete", "batteria_percentuale": 100}, "risparmio energetico"),
+    ({"risparmio_energetico": False, "alimentazione": "batteria", "batteria_percentuale": 10}, "a batteria"),
+])
+def test_se_il_mac_non_va_bene_la_scalata_non_parte_e_non_lascia_una_cartella_vuota(tmp_path, monkeypatch, computer, messaggio):
+    monkeypatch.setattr(scalata, "RADICE", tmp_path)
+    monkeypatch.setattr(scalata, "leggi_parametri", lambda: {"run": {"tempo_massimo_kubectl_s": 1}})
+    monkeypatch.setattr(scalata.esporta, "crea_kubectl", lambda contesto, tempo: None)
+    monkeypatch.setattr(scalata, "controlla_partenza", lambda kubectl, versione: None)
+    monkeypatch.setattr(scalata, "info_computer", lambda: computer)
+    monkeypatch.setattr("sys.argv", ["scalata.py", "--versione", "V2", "--gradini", "10,20"])
+    with pytest.raises(SystemExit, match=messaggio):
+        scalata.main()
+    assert not (tmp_path / "data").exists()

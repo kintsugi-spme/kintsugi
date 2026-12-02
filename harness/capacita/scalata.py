@@ -267,9 +267,6 @@ def main() -> None:
     except (ErroreScalata, subprocess.SubprocessError, OSError, ValueError) as errore:
         sys.exit(f"errore: {errore}")
 
-    adesso = datetime.now(timezone.utc)
-    cartella = RADICE / "data" / a.ambiente / f"capacita-{a.versione}-{adesso:%Y%m%d-%H%M%S}"
-    cartella.mkdir(parents=True)
     computer = info_computer()
     if computer["risparmio_energetico"] and not a.prova:
         sys.exit("errore: il risparmio energetico del Mac è acceso: il processore rallenta e la capacità non sarebbe quella del computer "
@@ -277,6 +274,10 @@ def main() -> None:
     if computer["alimentazione"] == "batteria" and (computer["batteria_percentuale"] or 100) < BATTERIA_MINIMA and not a.prova:
         sys.exit(f"errore: il Mac è a batteria al {computer['batteria_percentuale']} %, sotto il {BATTERIA_MINIMA} %: collega il caricatore "
                  "(macOS può accendere da solo il risparmio energetico, e le misure non varrebbero)")
+    # La cartella si crea solo dopo i controlli sul Mac: se la scalata non parte, in data/ non resta una cartella vuota.
+    adesso = datetime.now(timezone.utc)
+    cartella = RADICE / "data" / a.ambiente / f"capacita-{a.versione}-{adesso:%Y%m%d-%H%M%S}"
+    cartella.mkdir(parents=True)
     avvisi = ["il Mac è alimentato a batteria"] if computer["alimentazione"] == "batteria" else []
     if computer["risparmio_energetico"]:
         avvisi.append("il risparmio energetico è acceso: PROVA, i numeri non valgono")
