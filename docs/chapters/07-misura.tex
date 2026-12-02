@@ -189,7 +189,7 @@ I run senza guasti servono a più scopi. Il carico W1 su V1, V2, V3, V4a e V4s d
 \label{fig:matrice}
 \end{figure}
 
-I run si eseguono in \textbf{ordine casuale}, mescolando configurazioni e ripetizioni, così un eventuale degrado progressivo dell'ambiente non si concentra su una sola configurazione. A circa 5--6 minuti per run, la campagna richiede circa \parametro{ore_campagna_circa} ore di macchina (i 10 run di V3 con 1 worker sotto W2 durano circa 13 minuti ciascuno).
+I run si eseguono in \textbf{ordine casuale}, mescolando configurazioni e ripetizioni, così un eventuale degrado progressivo dell'ambiente non si concentra su una sola configurazione. L'ordine viene da un seme salvato con la campagna, quindi si può ricostruire. La campagna procede a \textbf{blocchi} di al più \parametro{blocco_ore} ore, e ogni blocco comincia con un run di controllo (W1 su V2 senza guasti, fuori dalla matrice): i run di controllo dei vari blocchi mostrano se l'ambiente è cambiato nel tempo. Un run non valido torna in fondo alla coda e si ripete più tardi; dopo \parametro{tentativi_massimi} tentativi non validi dello stesso run la campagna si ferma e l'ambiente va esaminato (D0025). Per ogni run, \texttt{analysis/risultati.py} scrive una riga in \texttt{risultati.csv}, con le grandezze che servono all'analisi. A circa 5--6 minuti per run, la campagna richiede circa \parametro{ore_campagna_circa} ore di macchina (i 10 run di V3 con 1 worker sotto W2 durano circa 13 minuti ciascuno). La stima non conta i reset, i run di controllo e i cambi di versione, che si misurano nella fase F4.
 
 \section{Validità di un run}
 

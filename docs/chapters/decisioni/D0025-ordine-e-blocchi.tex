@@ -1,0 +1,29 @@
+\begin{decisione}{D0025}{Come si esegue la campagna: ordine casuale con un seme salvato, a blocchi con un run di controllo}{Proposta}{02/12/2026}
+
+\contesto
+Il capitolo «Protocollo di misura» chiede di eseguire i 220 run in ordine casuale, mescolando configurazioni e ripetizioni, così un degrado progressivo dell'ambiente non si concentra su una configurazione. Non diceva come: con quale seme, cosa succede a un run non valido, come si interrompe e si riprende una campagna di circa 22 ore di macchina su un computer personale (D0013). Per i blocchi c'era solo una proposta (blocchi di qualche ora, con un run di controllo all'inizio), non una decisione (issue \#126). In più, il reset di un run riporta allo stato iniziale la versione accesa ma non la cambia: con l'ordine casuale la versione cambia quasi a ogni run e va ricreata.
+
+\scelta
+\begin{itemize}
+  \item \textbf{Ordine.} Tutti i run della matrice (\texttt{matrice} in \texttt{config/parametri.yaml}) si mescolano insieme, con un seme scelto alla creazione della campagna e salvato nel suo file (\texttt{data/<ambiente>/campagna.json}): con lo stesso seme l'ordine è lo stesso. Lo fa \texttt{harness/campagna/campagna.py}.
+  \item \textbf{Blocchi.} Un blocco è un lancio dello script: dura al più \texttt{campagna.blocco\_ore} ore (3). Passate le ore il run in corso finisce, gli altri aspettano il blocco dopo, che riparte dal primo run non fatto. Così il Mac si può usare tra un blocco e l'altro, e la campagna non dipende da una sessione di 22 ore senza interruzioni.
+  \item \textbf{Run di controllo.} All'inizio di ogni blocco si ricrea da zero la versione del run di controllo e si fa un run W1 su V2 senza guasti (\texttt{campagna.run\_di\_controllo}), fuori dalla matrice e dal totale, con ripetizione 0. Confrontare i run di controllo dei blocchi dice se l'ambiente è cambiato nel tempo. Se il run di controllo non vale, il blocco si ferma. La tolleranza del confronto è quella della ripetibilità (issue \#131): finché non è decisa, i run di controllo si annotano in \texttt{risultati.csv} e non si giudicano.
+  \item \textbf{Cambio di versione.} Quando il run successivo è di un'altra versione, lo script la ricrea da zero (\texttt{make} in \texttt{deploy/k8s}, che toglie la versione accesa); poi il run fa il suo reset come sempre.
+  \item \textbf{Run non validi.} Un run che non vale ma si può rifare così com'è (criteri di validità non rispettati, reset fallito, guasto fallito) torna in fondo alla coda: si ripete più tardi, in un altro momento della campagna, e non subito nello stesso stato dell'ambiente. Al terzo tentativo non valido dello stesso run (\texttt{campagna.tentativi\_massimi}) la campagna si ferma. Un run da esaminare (CPU alta a riposo, errore, esportazione o analisi con anomalie) ferma la campagna e resta il primo della coda.
+\end{itemize}
+
+Le alternative scartate:
+\begin{itemize}
+  \item \emph{blocchi per versione} (tutti i run di una versione insieme, in ordine casuale tra loro): molti meno cambi di versione, ma ogni versione verrebbe misurata in un momento diverso, e un degrado dell'ambiente si confonderebbe con la differenza tra versioni, cioè proprio quello che l'ordine casuale deve evitare;
+  \item \emph{ripetere subito un run non valido}: stessa ora, stesso stato del computer; se la causa è l'ambiente (per esempio un'altra applicazione), anche il secondo tentativo cade lì;
+  \item \emph{nessun run di controllo}: un cambiamento lento dell'ambiente si vedrebbe solo a fine campagna, mescolato alle differenze tra configurazioni.
+\end{itemize}
+
+\conseguenze
+\begin{itemize}
+  \item La campagna dura più delle 22 ore della stima: in più ci sono un run di controllo per blocco (circa 8 blocchi) e i cambi di versione, quasi uno per run. Quanto dura un cambio di versione non è ancora misurato: lo misura la issue \#132 insieme alla durata del reset, e allora si aggiorna la stima.
+  \item Un run rifatto in fondo alla coda sposta di poco l'ordine casuale (i run rifatti finiscono verso la fine): il file della campagna tiene ogni tentativo, con l'istante, per ricostruire l'ordine effettivo.
+  \item Lo script lancia solo i run che \texttt{harness/run/run.py} sa già fare: oggi V1, V2 e V3 senza varianti. V4a, V4s, V5, le sonde standard di F7 e V3 con 1 e 10 worker arrivano con le issue \#129 e \#130; prima di allora un blocco si ferma al primo di questi run.
+\end{itemize}
+
+\end{decisione}
