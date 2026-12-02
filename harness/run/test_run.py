@@ -112,7 +112,7 @@ CRITERI_BUONI = {"valido": True, "criteri": {"cpu": {"valido": True, "dettaglio"
 class Finto(run.Ambiente):
     def __init__(self, esito_reset=None, durata_guasto=4.3, carico_che_non_parte=False, durata_propria=None,
                  codice_guasto=0, guasto_senza_json=False, coda_vuota_dopo=None, broker_muto=False, json_subito=False,
-                 prima_lenta=None, intermittente=False, analisi=None, criteri=CRITERI_BUONI):
+                 prima_lenta=None, intermittente=False, analisi=None, criteri=CRITERI_BUONI, risparmio_che_si_accende=False):
         self.t = INIZIO
         self.esito_reset = esito_reset or {"durata_s": 12.0, "problemi": []}
         self.durata_guasto = durata_guasto
@@ -126,6 +126,8 @@ class Finto(run.Ambiente):
         self.intermittente = intermittente
         self.analisi = analisi or {"esportazione": 0, "fermo": 0, "ritmo": 0, "validita": 0}  # i codici di uscita delle analisi
         self.criteri = criteri  # quello che analysis/validita.py scrive in meta.json (None: non scrive niente)
+        self.risparmio = [False, True] if risparmio_che_si_accende else [False, False]  # all'inizio e alla fine del carico
+        self.meta_all_analisi = None  # meta.json come lo trova l'analisi
         self.campionamento_fermato_alle = None
         self.processo_guasto = None
         self.controlli_coda: list[float] = []  # quando è stata guardata la coda
@@ -149,7 +151,8 @@ class Finto(run.Ambiente):
 
     def stato_computer(self):
         return {"swap": "total = 2048.00M  used = 1117.50M  free = 930.50M  (encrypted)", "swap_usata_mib": 1117.5,
-                "carico": "{ 2.06 2.15 2.21 }", "carico_1_5_15_min": [2.06, 2.15, 2.21]}
+                "carico": "{ 2.06 2.15 2.21 }", "carico_1_5_15_min": [2.06, 2.15, 2.21],
+                "risparmio_energetico": self.risparmio.pop(0) if self.risparmio else None}
 
     def avvia_campionamento(self, cartella):
         self.chiamate.append("campionamento")
@@ -186,6 +189,7 @@ class Finto(run.Ambiente):
 
     def dopo_il_run(self, piano, cartella):
         self.chiamate.append("analisi")
+        self.meta_all_analisi = json.loads((cartella / "meta.json").read_text())
         if self.criteri is not None:  # come fa validita.py: legge meta.json e ci aggiunge la sua chiave
             percorso = cartella / "meta.json"
             meta = json.loads(percorso.read_text())
@@ -562,6 +566,14 @@ def test_meta_ha_swap_e_carico_del_mac_all_inizio(tmp_path):
     assert meta["computer_all_inizio"]["swap_usata_mib"] == 1117.5 and meta["computer_all_inizio"]["carico_1_5_15_min"] == [2.06, 2.15, 2.21]
 
 
+def test_lo_stato_del_mac_si_annota_anche_a_fine_carico_prima_dell_analisi(tmp_path):
+    # validita.py legge il risparmio energetico all'inizio e alla fine del carico: alla fine deve esserci già
+    amb = Finto(risparmio_che_si_accende=True)
+    _, _, meta = esegui(tmp_path, amb)
+    assert meta["computer_all_inizio"]["risparmio_energetico"] is False and meta["computer_a_fine"]["risparmio_energetico"] is True
+    assert amb.meta_all_analisi["computer_a_fine"]["risparmio_energetico"] is True
+
+
 def test_il_campionamento_della_cpu_finisce_con_il_carico_prima_dell_analisi(tmp_path):
     amb = Finto()
     esegui(tmp_path, amb)
@@ -611,17 +623,21 @@ def test_un_errore_a_meta_ferma_anche_il_campionamento(tmp_path):
     assert amb.chiamate[-1] == "campionamento fermato"
 
 
-def test_lo_stato_del_computer_legge_swap_e_carico(monkeypatch):
-    uscite = {"vm.swapusage": "total = 3072.00M  used = 1700.25M  free = 1371.75M  (encrypted)", "vm.loadavg": "{ 4.12 3.50 3.30 }"}
+@pytest.mark.parametrize("acceso", [False, True])
+def test_lo_stato_del_computer_legge_swap_carico_e_risparmio_energetico(monkeypatch, acceso):
+    uscite = {"vm.swapusage": "total = 3072.00M  used = 1700.25M  free = 1371.75M  (encrypted)", "vm.loadavg": "{ 4.12 3.50 3.30 }",
+              "-g": f"System-wide power settings:\nCurrently in use:\n lowpowermode         {int(acceso)}\n sleep                1\n"}
     monkeypatch.setattr(run.scalata, "comando", lambda *argomenti: uscite[argomenti[-1]])
     stato = run.stato_computer()
     assert stato["swap_usata_mib"] == 1700.25 and stato["carico_1_5_15_min"] == [4.12, 3.5, 3.3]
     assert stato["swap"].startswith("total = 3072")  # il testo di sysctl resta com'è
+    assert stato["risparmio_energetico"] is acceso
 
 
 def test_lo_stato_del_computer_con_testo_inatteso_non_inventa_numeri(monkeypatch):
     monkeypatch.setattr(run.scalata, "comando", lambda *argomenti: "")
-    assert run.stato_computer() == {"swap": "", "swap_usata_mib": None, "carico": "", "carico_1_5_15_min": None}
+    assert run.stato_computer() == {"swap": "", "swap_usata_mib": None, "carico": "", "carico_1_5_15_min": None,
+                                    "risparmio_energetico": None}  # pmset muto: non si sa, e validita.py non dà il run per buono
 
 
 def test_i_criteri_si_leggono_da_meta_json(tmp_path):

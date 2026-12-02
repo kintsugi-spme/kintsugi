@@ -9,8 +9,8 @@ Crea `data/locale/<run-id>/` e, nell'ordine:
 
   1. scrive `meta.json` (configurazione, hash del commit, nome e memoria del computer, memoria di Docker);
   2. lancia il reset (harness/reset): se fallisce il run non parte e `meta.json` dice perché (codice 2);
-  3. annota swap e carico del Mac (`computer_all_inizio` in `meta.json`: con la memoria piena kind smette di rispondere,
-     limite del 19/11), avvia il campionamento della CPU del computer (`host.csv`, un valore ogni 1,3 s circa, fino alla
+  3. annota swap, carico e risparmio energetico del Mac (`computer_all_inizio` in `meta.json`: con la memoria piena kind
+     smette di rispondere, limite del 19/11; con il risparmio energetico il processore rallenta), avvia il campionamento della CPU del computer (`host.csv`, un valore ogni 1,3 s circa, fino alla
      fine del carico) e avvia JMeter (harness/jmeter/carico.py): riscaldamento e riferimento sono i primi minuti del carico;
   4. inietta il guasto al minuto `run.guasto_al_minuto` del carico (harness/faults, con `--alle`: tutto si
      prepara prima e il segnale parte a quell'istante). Il minuto si conta dalla prima richiesta di JMeter.
@@ -234,14 +234,17 @@ def info_commit() -> dict:
 
 
 def stato_computer() -> dict:
-    """Swap e carico del Mac, per `meta.json`. Il testo di `sysctl` resta com'è; accanto ci sono i numeri (None se il
-    testo non è quello atteso)."""
+    """Swap, carico e risparmio energetico del Mac, per `meta.json`. Il testo di `sysctl` resta com'è; accanto ci sono i
+    numeri (None se il testo non è quello atteso). `risparmio_energetico` è None se `pmset` non risponde: per
+    analysis/validita.py vuol dire «non si sa», quindi il run non vale."""
     swap = scalata.comando("sysctl", "-n", "vm.swapusage")
     carico = scalata.comando("sysctl", "-n", "vm.loadavg")
+    pmset = scalata.comando("pmset", "-g")
     usata = re.search(r"used = ([\d.,]+)M", swap)
     numeri = [float(x.replace(",", ".")) for x in re.findall(r"\d+[.,]\d+", carico)]
     return {"swap": swap, "swap_usata_mib": float(usata.group(1).replace(",", ".")) if usata else None,
-            "carico": carico, "carico_1_5_15_min": numeri if len(numeri) == 3 else None}
+            "carico": carico, "carico_1_5_15_min": numeri if len(numeri) == 3 else None,
+            "risparmio_energetico": scalata.risparmio_energetico(pmset) if pmset else None}
 
 
 def leggi_criteri(cartella: Path) -> dict | None:
@@ -262,7 +265,7 @@ class Ambiente:
     def orologio(self) -> float: ...
     def dormi(self, secondi: float) -> None: ...
     def reset(self, piano: Piano) -> dict: ...
-    def stato_computer(self) -> dict: ...  # swap e carico del Mac all'inizio del carico
+    def stato_computer(self) -> dict: ...  # swap, carico e risparmio energetico del Mac, all'inizio e alla fine del carico
     def avvia_campionamento(self, cartella: Path): ...  # la CPU del computer in host.csv; .ferma()
     def avvia_carico(self, piano: Piano, cartella: Path): ...  # .nuove() .vivo() .ferma() .attendi()
     def avvia_guasto(self, piano: Piano, cartella: Path, alle: float): ...  # .vivo() .attendi() (il codice di uscita) .ferma()
@@ -418,7 +421,9 @@ class Run:
         fine = {"motivo": motivo, "ts": come_testo(fine_carico)}
         if p.versione in CON_CODA and p.guasto:
             fine["ordini_in_attesa"] = in_attesa  # None: non si è guardato (ripristino non avvenuto) o il broker non rispondeva
-        self.scrivi_meta(fine_osservazione=fine, guasto_codice_uscita=codice_guasto)
+        # di nuovo lo stato del Mac: il risparmio energetico può accendersi durante il run (macOS lo fa da solo a batteria
+        # bassa), e validita.py lo guarda all'inizio e alla fine, come le misure di capacità
+        self.scrivi_meta(fine_osservazione=fine, guasto_codice_uscita=codice_guasto, computer_a_fine=a.stato_computer())
         analisi = a.dopo_il_run(p, self.cartella)
         criteri = leggi_criteri(self.cartella)  # lo ha scritto validita.py in meta.json: va tenuto, il file si riscrive da qui
         con_problemi = {nome: codice for nome, codice in analisi.items() if codice != 0}

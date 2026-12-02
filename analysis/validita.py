@@ -3,7 +3,7 @@
     python analysis/validita.py data/<ambiente>/<run-id>
 
 Un run che non rispetta un criterio non misura il sistema ma un computer in difficoltà: si scarta e si ripete, con
-il motivo nel diario. Lo script controlla sei cose e per ognuna scrive in `meta.json` (chiave `criteri_di_validita`)
+il motivo nel diario. Lo script controlla sette cose e per ognuna scrive in `meta.json` (chiave `criteri_di_validita`)
 sì o no e il perché; esce con codice 1 se anche una sola è no.
 
   reset         il reset è finito senza problemi (`reset` di meta.json, lo scrive harness/run);
@@ -17,7 +17,11 @@ sì o no e il perché; esce con codice 1 se anche una sola è no.
                 l'orologio della macchina virtuale di Docker viene corretto al risveglio). Si riconosce da `host.csv`:
                 un campione ogni 1,3 s circa, e uno stop lascia un buco più lungo di run.host_buco_massimo_s;
   riavvii_api   nessuna copia dell'API si è riavviata senza essere il bersaglio del guasto (proposta D0024: le sonde
-                con timeout di 1 s possono riavviare un'API lenta ma sana, limiti del 17/11 e del 18/11).
+                con timeout di 1 s possono riavviare un'API lenta ma sana, limiti del 17/11 e del 18/11);
+  risparmio_energetico  il risparmio energetico del Mac era spento all'inizio e alla fine del carico (`computer_all_inizio`
+                e `computer_a_fine` di meta.json, li scrive harness/run): acceso, il processore rallenta. È la stessa
+                regola delle misure di capacità (capacita.problemi_del_mac); se si accende e si spegne tra i due
+                controlli non si vede.
 
 **Non verificabile vuol dire non valido.** Se manca un file (`host.csv`, `prometheus.csv`, `events.csv`…) o non si
 legge, il criterio che ne dipende è no e il dettaglio dice quale file: un run non si dichiara buono perché non si è
@@ -48,7 +52,7 @@ ULTIMO_ARRESTO = "kube_pod_container_status_last_terminated_reason"
 # farà parte dei run, `NodeNotReady` sarà il suo effetto e non un motivo di scarto.
 MOTIVI_MEMORIA = {"OOMKilling", "SystemOOM", "Evicted", "EvictionThresholdMet", "NodeHasInsufficientMemory", "NodeNotReady", "Rebooted"}
 CODICE_137 = re.compile(r"(exit(ed)?|code|status)\D{0,12}\b137\b", re.IGNORECASE)  # SIGKILL: il container ucciso, per esempio da un nodo senza memoria
-CRITERI = ("reset", "ritmo", "cpu", "memoria", "stop_del_mac", "riavvii_api")
+CRITERI = ("reset", "ritmo", "cpu", "memoria", "stop_del_mac", "riavvii_api", "risparmio_energetico")
 
 
 @dataclass(frozen=True)
@@ -112,6 +116,24 @@ def criterio_reset(meta: dict | None) -> Esito:
         return Esito(False, "il reset ha avuto problemi: " + "; ".join(str(p) for p in problemi))
     durata = reset.get("durata_s")
     return Esito(True, "reset completato e verificato" + (f" in {durata:g} s" if isinstance(durata, (int, float)) else ""))
+
+
+def criterio_risparmio_energetico(meta: dict | None) -> Esito:
+    """Il risparmio energetico del Mac spento all'inizio e alla fine del carico. Se meta.json non lo dice (un run di prima,
+    o `pmset` che non ha risposto) non si sa, e il run non vale."""
+    if meta is None:
+        return Esito(False, "meta.json non c'è o non si legge: il risparmio energetico non si può controllare")
+    stati = {}
+    for quando, chiave in (("all'inizio", "computer_all_inizio"), ("alla fine", "computer_a_fine")):
+        computer = meta.get(chiave)
+        stati[quando] = computer.get("risparmio_energetico") if isinstance(computer, dict) else None
+    accesi = [quando for quando, acceso in stati.items() if acceso is True]
+    if accesi:
+        return Esito(False, f"il risparmio energetico del Mac era acceso {' e '.join(accesi)} del carico: il processore rallenta")
+    ignoti = [quando for quando, acceso in stati.items() if acceso is not False]
+    if ignoti:
+        return Esito(False, f"meta.json non dice se il risparmio energetico del Mac era acceso {' e '.join(ignoti)} del carico")
+    return Esito(True, "risparmio energetico del Mac spento all'inizio e alla fine del carico")
 
 
 def criterio_ritmo(cartella: Path, tolleranza: float) -> Esito:
@@ -242,6 +264,7 @@ def valuta(cartella: Path, parametri: dict) -> dict:
         esiti["stop_del_mac"] = (Esito(False, f"host.csv non si legge: {errore_host}") if errore_host
                                  else criterio_stop_del_mac(host, da, a, soglie.buco_massimo_s))
         esiti["riavvii_api"] = criterio_riavvii_api(cartella, da, a)
+    esiti["risparmio_energetico"] = criterio_risparmio_energetico(meta)
     return {"valido": all(e.valido for e in esiti.values()),
             "criteri": {nome: {"valido": e.valido, "dettaglio": e.dettaglio} for nome, e in esiti.items()},
             "motivi": [f"{nome}: {e.dettaglio}" for nome, e in esiti.items() if not e.valido],
@@ -279,9 +302,10 @@ def main(argv: list[str] | None = None) -> None:
         esito = valuta(argomenti.cartella, leggi_parametri())
     except ErroreDati as errore:
         sys.exit(f"errore: {errore}")
+    larghezza = max(len(nome) for nome in CRITERI) + 1
     for nome in CRITERI:
         c = esito["criteri"][nome]
-        print(f"{nome:<13}{'sì' if c['valido'] else 'NO':<4} {c['dettaglio']}")
+        print(f"{nome:<{larghezza}}{'sì' if c['valido'] else 'NO':<4} {c['dettaglio']}")
     if not scrivi_in_meta(argomenti.cartella, esito):
         print("meta.json non c'è o non si legge: l'esito non è stato scritto")
     print("run valido" if esito["valido"] else "run NON valido: si scarta e si ripete, con il motivo nel diario")

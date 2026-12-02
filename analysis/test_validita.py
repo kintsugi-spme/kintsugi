@@ -36,7 +36,7 @@ def scrivi_csv(percorso, colonne, righe):
 
 
 def run_buono(cartella, buchi_client=(), cpu=lambda t: 30.0, buchi_host=(), host_da=-3.0, host_fino=DURATA_S + 3.0,
-              serie_extra=(), eventi_extra=(), bersagli=None, riavvii=None, meta=True):
+              serie_extra=(), eventi_extra=(), bersagli=None, riavvii=None, meta=True, risparmio=(False, False)):
     """Un run di 2 minuti a 20 richieste al secondo, tutto in ordine. `buchi_*` sono coppie (da, a) in secondi dall'inizio."""
     invii = [k / RITMO for k in range(DURATA_S * RITMO)]
     invii = [t for t in invii if not any(da <= t < a for da, a in buchi_client)]
@@ -65,7 +65,9 @@ def run_buono(cartella, buchi_client=(), cpu=lambda t: 30.0, buchi_host=(), host
         (cartella / "guasto.json").write_text(json.dumps({"guasto": "F1", "bersagli": [{"pod": p} for p in bersagli]}))
     if meta:
         (cartella / "meta.json").write_text(json.dumps(
-            {"run_id": "prova", "stato": "completato", "reset": {"durata_s": 17.2, "problemi": []}, "criteri_di_validita": None}))
+            {"run_id": "prova", "stato": "completato", "reset": {"durata_s": 17.2, "problemi": []},
+             "computer_all_inizio": {"swap_usata_mib": 1024.0, "risparmio_energetico": risparmio[0]},
+             "computer_a_fine": {"swap_usata_mib": 1100.0, "risparmio_energetico": risparmio[1]}, "criteri_di_validita": None}))
     return cartella
 
 
@@ -256,6 +258,31 @@ def test_senza_l_esito_del_reset_il_run_non_vale(tmp_path, meta):
     assert valuta(tmp_path)["criteri"]["reset"]["valido"] is False
 
 
+# --- risparmio energetico del Mac --------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("risparmio, quando", [((True, False), "all'inizio"), ((False, True), "alla fine"),
+                                                ((True, True), "all'inizio e alla fine")])
+def test_il_risparmio_energetico_acceso_all_inizio_o_alla_fine_del_carico_e_riconosciuto(tmp_path, risparmio, quando):
+    risultato = valuta(run_buono(tmp_path, risparmio=risparmio))
+    solo_questo_fallisce(risultato, "risparmio_energetico")
+    assert f"acceso {quando} del carico" in risultato["criteri"]["risparmio_energetico"]["dettaglio"]
+
+
+@pytest.mark.parametrize("risparmio", [(None, False), (False, None)])
+def test_se_pmset_non_ha_risposto_il_risparmio_energetico_non_si_sa_e_il_run_non_vale(tmp_path, risparmio):
+    risultato = valuta(run_buono(tmp_path, risparmio=risparmio))
+    solo_questo_fallisce(risultato, "risparmio_energetico")
+    assert "non dice se" in risultato["criteri"]["risparmio_energetico"]["dettaglio"]
+
+
+def test_un_meta_json_di_prima_senza_lo_stato_del_mac_non_vale(tmp_path):
+    run_buono(tmp_path)
+    meta = json.loads((tmp_path / "meta.json").read_text())
+    del meta["computer_all_inizio"], meta["computer_a_fine"]
+    (tmp_path / "meta.json").write_text(json.dumps(meta))
+    solo_questo_fallisce(valuta(tmp_path), "risparmio_energetico")
+
+
 # --- riavvii dell'API (D0024) -------------------------------------------------------------------------------------
 
 def test_una_copia_dell_api_riavviata_senza_essere_il_bersaglio_e_riconosciuta(tmp_path):
@@ -341,7 +368,8 @@ def test_senza_client_csv_tutto_cio_che_dipende_dall_intervallo_non_vale(tmp_pat
     run_buono(tmp_path)
     (tmp_path / "client.csv").unlink()
     risultato = valuta(tmp_path)
-    assert esiti(risultato) == {"reset": True, "ritmo": False, "cpu": False, "memoria": False, "stop_del_mac": False, "riavvii_api": False}
+    assert esiti(risultato) == {"reset": True, "ritmo": False, "cpu": False, "memoria": False, "stop_del_mac": False, "riavvii_api": False,
+                                "risparmio_energetico": True}
 
 
 def test_una_cartella_che_non_c_e_e_un_errore(tmp_path, monkeypatch):
