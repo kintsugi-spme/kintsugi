@@ -16,7 +16,7 @@ sì o no e il perché; esce con codice 1 se anche una sola è no.
   stop_del_mac  il computer non è andato in stop durante il carico (limite del 10/11: le richieste in corso scadono e
                 l'orologio della macchina virtuale di Docker viene corretto al risveglio). Si riconosce da `host.csv`:
                 un campione ogni 1,3 s circa, e uno stop lascia un buco più lungo di run.host_buco_massimo_s;
-  riavvii_api   nessuna copia dell'API si è riavviata senza essere il bersaglio del guasto (proposta D0024: le sonde
+  riavvii_api   nessuna copia dell'API si è riavviata senza essere il bersaglio del guasto (D0024: le sonde
                 con timeout di 1 s possono riavviare un'API lenta ma sana, limiti del 17/11 e del 18/11);
   risparmio_energetico  il risparmio energetico del Mac era spento all'inizio e alla fine del carico (`computer_all_inizio`
                 e `computer_a_fine` di meta.json, li scrive harness/run): acceso, il processore rallenta. È la stessa
@@ -203,7 +203,7 @@ def criterio_memoria(cartella: Path, da: float, a: float) -> Esito:
 
 
 def criterio_riavvii_api(cartella: Path, da: float, a: float) -> Esito:
-    """Le copie dell'API che si sono riavviate durante il carico senza essere il bersaglio del guasto (D0024, proposta).
+    """Le copie dell'API che si sono riavviate durante il carico senza essere il bersaglio del guasto (D0024).
 
     Il contatore dei riavvii parte da 0 (il reset lo verifica: pod nuovi): conta l'aumento tra il primo e l'ultimo
     campione dell'intervallo. I pod colpiti dal guasto (`guasto.json`, F1 e F7 colpiscono una copia) non si

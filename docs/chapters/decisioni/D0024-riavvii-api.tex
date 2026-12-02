@@ -1,4 +1,4 @@
-\begin{decisione}{D0024}{Le copie dell'API riavviate fuori dal guasto rendono non valido il run}{Proposta}{01/12/2026}
+\begin{decisione}{D0024}{Le copie dell'API riavviate fuori dal guasto rendono non valido il run}{Accettata}{02/12/2026}
 
 \contesto
 Le sonde di liveness dell'API (D0007: timeout di 1~s, soglia 3) guardano solo l'API e mai il database. Nelle prove di fase F3 delle copie sane sono state riavviate dalla sonda senza che nessun guasto le colpisse: il 17/11, con il database fermo subito dopo l'avvio, in 4 prove su 6 (con copie accese da più di 5 minuti, in 0 su 3; \texttt{/healthz} impiega a volte 0,3--0,9~s, vicino al timeout); il 18/11, mentre si riavviavano PostgreSQL e RabbitMQ, \texttt{/healthz} ha superato 1~s su più copie insieme e due sono state riavviate. Un riavvio così toglie una copia dal servizio per qualche secondo e sposta il fermo e gli ordini persi che il run misura: il guasto F4 finirebbe per misurare anche la sonda. I due limiti (17/11 e 18/11) chiedevano di \emph{contare} i riavvii, ma non erano un criterio di validità, e il capitolo «Protocollo di misura» (``Validità di un run'') non li nominava.
