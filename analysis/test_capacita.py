@@ -106,6 +106,18 @@ def test_il_generatore_che_non_tiene_il_ritmo_si_riconosce_e_non_e_colpa_della_v
     assert capacita.chi_cede(primo, None).startswith("il generatore")
 
 
+def test_se_nel_primo_gradino_che_cede_cede_il_generatore_la_scalata_va_rifatta(tmp_path):
+    # D0022: quel gradino non misura la versione, che potrebbe reggere di più; il gradino prima non è la capacità
+    scrivi_scalata(tmp_path, [10, 40], inviati={40: 0.7})
+    assert capacita.da_rifare(capacita.capacita(misura(tmp_path))[1])
+
+
+def test_se_cede_la_versione_o_nessun_gradino_la_scalata_non_va_rifatta(tmp_path):
+    scrivi_scalata(tmp_path, [10, 20], esito=lambda r, k, t: "503" if r == 20 else "201")
+    assert not capacita.da_rifare(capacita.capacita(misura(tmp_path))[1])
+    assert not capacita.da_rifare(None)
+
+
 def test_la_cpu_del_computer_e_la_media_e_il_picco_su_una_finestra_nel_gradino_misurato(tmp_path):
     scrivi_scalata(tmp_path, [10, 20])
     scrivi_host(tmp_path, lambda s: 90.0 if s == 45 else (20.0 if s < GRADINO else 50.0))
@@ -231,6 +243,19 @@ def test_da_riga_di_comando_stampa_la_capacita_e_scrive_capacita_json(tmp_path, 
     dati = json.loads((tmp_path / "capacita.json").read_text(encoding="utf-8"))
     assert dati["capacita_ordini_s"] == 20 and dati["primo_gradino_che_cede_ordini_s"] == 40
     assert [g["regge"] for g in dati["gradini"]] == [True, True, False]
+
+
+def test_da_riga_di_comando_se_cede_il_generatore_non_c_e_capacita_ed_esce_con_codice_1(tmp_path, monkeypatch, capsys):
+    pytest.importorskip("yaml")  # il comando legge config/parametri.yaml; nella CI di questo job PyYAML non c'è
+    scrivi_scalata(tmp_path, [10, 20, 40], inviati={40: 0.7})
+    monkeypatch.setattr("sys.argv", ["capacita.py", str(tmp_path)])
+    with pytest.raises(SystemExit, match="scalata da rifare"):
+        capacita.main()
+    uscita = capsys.readouterr().out
+    assert "capacità     non misurata: a 40 ordini/s cede il generatore" in uscita and "20 ordini/s (ultimo" not in uscita
+    dati = json.loads((tmp_path / "capacita.json").read_text(encoding="utf-8"))
+    assert dati["capacita_ordini_s"] is None and dati["scalata_da_rifare"] is True
+    assert dati["primo_gradino_che_cede_ordini_s"] == 40 and dati["chi_cede"].startswith("il generatore")
 
 
 def test_una_crescita_della_coda_tra_il_2_e_il_5_per_cento_fa_cedere_il_gradino(tmp_path):
