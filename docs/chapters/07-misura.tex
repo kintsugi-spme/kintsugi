@@ -205,6 +205,8 @@ Un run è valido se:
 \end{itemize}
 I controlli si fanno a fine run con \texttt{analysis/validita.py}, che scrive l'esito di ognuno nel file \texttt{meta.json} del run. Un criterio che non si riesce a controllare, per esempio perché manca un file del run, vale come non rispettato. Un run non valido viene scartato e ripetuto, annotando il motivo nel diario.
 
+Prima del reset, \texttt{harness/run/run.py} misura per \parametro{cpu_riposo_misura_s}~s la CPU del computer a riposo, quando il cluster non riceve carico. Se la media raggiunge il \parametro{cpu_riposo_massima_percentuale}\%, il run non parte: durante il carico il cluster e il generatore si aggiungono a quello che c'è già, e il run arriverebbe quasi certamente oltre la soglia del criterio sulla CPU, scoperto solo dopo reset, carico ed esportazione. Il valore è una scelta: la soglia del run meno il picco più alto visto in una misura vera (47\% su \parametro{cpu_finestra_s}~s, nella scalata di V4s), arrotondato per difetto. Il criterio sulla CPU a fine run resta com'è, perché la CPU può salire anche durante il run.
+
 \section{Statistica}
 
 Per ogni configurazione si riportano \textbf{mediana} e \textbf{intervallo interquartile}. Per le configurazioni con 10 ripetizioni si aggiunge l'\textbf{intervallo di confidenza al 95\%} della mediana, calcolato con il bootstrap. Con 5 ripetizioni (run senza guasti con W1 e W3) non si traggono conclusioni su differenze piccole. Per ogni confronto si dichiara la differenza minima che il numero di ripetizioni permette di distinguere.
