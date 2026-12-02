@@ -7,7 +7,11 @@
 
 Crea `data/locale/<run-id>/` e, nell'ordine:
 
-  1. scrive `meta.json` (configurazione, hash del commit, nome e memoria del computer, memoria di Docker);
+  1. scrive `meta.json` (configurazione, hash del commit, nome e memoria del computer, memoria di Docker), poi
+     misura la CPU del Mac a riposo per `run.cpu_riposo_misura_s` secondi (`riposo.csv`, #154): se la media
+     raggiunge `run.cpu_riposo_massima_percentuale` il run non parte (`stato: CPU alta a riposo`, codice 4), perché
+     finirebbe quasi certamente scartato dal criterio `cpu` di analysis/validita.py dopo tutto il suo percorso. Con
+     `--senza-controllo-cpu` (solo per le prove) il controllo si salta e `meta.json` lo dice;
   2. lancia il reset (harness/reset): se fallisce il run non parte e `meta.json` dice perché (codice 2);
   3. annota swap, carico e risparmio energetico del Mac (`computer_all_inizio` in `meta.json`: con la memoria piena kind
      smette di rispondere, limite del 19/11; con il risparmio energetico il processore rallenta), avvia il campionamento della CPU del computer (`host.csv`, un valore ogni 1,3 s circa, fino alla
@@ -81,6 +85,8 @@ CON_CODA = {"V3", "V5"}  # le versioni dove l'accettazione non basta: gli ordini
 INTERVALLO_CONTROLLO_CODA_S = 5
 MARGINE_LETTURA_S = 1.0  # una richiesta finita da meno di così può non essere ancora nel jtl (JMeter scrive a fine richiesta)
 LIMITE_RECORD_JTL_B = 1 << 20  # una riga del jtl più lunga è rotta: si scarta invece di aspettarne la fine
+CAMPIONI_RIPOSO_MINIMI = 3  # con meno valori della CPU a riposo (top che non risponde) non si sa: il run non parte
+CPU_ALTA_A_RIPOSO = 4  # il codice di uscita quando il run non parte per la CPU del Mac
 
 # guasto -> (script in harness/faults, versioni in cui ha senso)
 GUASTI = {
@@ -255,6 +261,24 @@ def leggi_criteri(cartella: Path) -> dict | None:
         return None
 
 
+def giudica_cpu_a_riposo(campioni: list[float], secondi: float, soglia_percentuale: float) -> dict:
+    """La CPU del Mac a riposo, prima del reset (#154): la media dei campioni contro la soglia. Alla soglia il run non
+    parte, come per il criterio `cpu` di validita.py («un run che la raggiunge»). Pochi campioni vogliono dire che `top`
+    non ha risposto: non si sa, e il run non parte."""
+    esito = {"campioni": len(campioni), "secondi": secondi, "soglia_percentuale": soglia_percentuale,
+             "media_percentuale": round(sum(campioni) / len(campioni), 1) if campioni else None}
+    if len(campioni) < CAMPIONI_RIPOSO_MINIMI:
+        return {**esito, "parte": False,
+                "motivo": f"la CPU del Mac a riposo non si è potuta misurare: {len(campioni)} valori in {secondi:g} s "
+                          f"(ne servono almeno {CAMPIONI_RIPOSO_MINIMI}; vedi riposo.csv)"}
+    if esito["media_percentuale"] >= soglia_percentuale:
+        return {**esito, "parte": False,
+                "motivo": f"CPU del Mac a riposo al {esito['media_percentuale']:g} % (media di {len(campioni)} valori in "
+                          f"{secondi:g} s), non sotto il {soglia_percentuale:g} %: chiudi le altre applicazioni e riprova "
+                          "(`top -l 3 | grep \"CPU usage\"` mostra la CPU)"}
+    return {**esito, "parte": True}
+
+
 def come_testo(secondi: float | None) -> str | None:
     return None if secondi is None else datetime.fromtimestamp(secondi, timezone.utc).isoformat(timespec="milliseconds")
 
@@ -265,6 +289,7 @@ class Ambiente:
     def orologio(self) -> float: ...
     def dormi(self, secondi: float) -> None: ...
     def reset(self, piano: Piano) -> dict: ...
+    def cpu_a_riposo(self, cartella: Path, secondi: float) -> list[float]: ...  # la CPU del Mac prima del reset (riposo.csv)
     def stato_computer(self) -> dict: ...  # swap, carico e risparmio energetico del Mac, all'inizio e alla fine del carico
     def avvia_campionamento(self, cartella: Path): ...  # la CPU del computer in host.csv; .ferma()
     def avvia_carico(self, piano: Piano, cartella: Path): ...  # .nuove() .vivo() .ferma() .attendi()
@@ -275,8 +300,10 @@ class Ambiente:
 
 
 class Run:
-    def __init__(self, piano: Piano, ambiente: Ambiente, cartella: Path, host: dict | None = None, commit: dict | None = None):
+    def __init__(self, piano: Piano, ambiente: Ambiente, cartella: Path, host: dict | None = None, commit: dict | None = None,
+                 controllo_cpu: bool = True):
         self.p, self.a, self.cartella = piano, ambiente, cartella
+        self.controllo_cpu = controllo_cpu  # False solo nelle prove (--senza-controllo-cpu)
         self.meta: dict = {}
         self.host, self.commit = host or {}, commit or {}
         self.guasto = None  # lo script del guasto, quando è stato lanciato
@@ -295,6 +322,17 @@ class Run:
                          carico={"nome": p.carico, "ritmo": p.ritmo, "mu1": p.mu1}, guasto=p.guasto,
                          ripetizione=p.ripetizione, commit=self.commit, host=self.host, parametri_run=p.run,
                          ts_inizio=come_testo(inizio), stato="avviato")
+        # 1. la CPU del Mac a riposo, prima del reset: se è già alta il run finirebbe scartato dopo tutto il suo percorso
+        if self.controllo_cpu:
+            secondi = float(p.run["cpu_riposo_misura_s"])
+            riposo = giudica_cpu_a_riposo(a.cpu_a_riposo(self.cartella, secondi), secondi,
+                                          float(p.run["cpu_riposo_massima_percentuale"]))
+            self.scrivi_meta(cpu_a_riposo=riposo)
+            if not riposo["parte"]:
+                self.scrivi_meta(stato="CPU alta a riposo", motivo=riposo["motivo"], ts_fine=come_testo(a.orologio()))
+                return CPU_ALTA_A_RIPOSO
+        else:
+            self.scrivi_meta(cpu_a_riposo={"saltato": True})
         # 2. il reset: se non riesce, il run non parte
         try:
             esito_reset = a.reset(p)
@@ -469,6 +507,14 @@ class AmbienteReale(Ambiente):
     def stato_computer(self) -> dict:
         return stato_computer()
 
+    def cpu_a_riposo(self, cartella: Path, secondi: float) -> list[float]:
+        """Lo stesso campionatore di host.csv, per `secondi`, in riposo.csv: i valori della CPU di tutti i core."""
+        campionatore = scalata.Campionatore(cartella / "riposo.csv")
+        campionatore.avvia()
+        time.sleep(secondi)
+        campionatore.ferma()
+        return valori_cpu(cartella / "riposo.csv")
+
     def avvia_campionamento(self, cartella: Path):
         campionatore = scalata.Campionatore(cartella / "host.csv")
         campionatore.avvia()
@@ -517,6 +563,15 @@ class AmbienteReale(Ambiente):
         esito["ritmo"] = lancia("ritmo", str(RADICE / "analysis/ritmo.py"), str(cartella))
         esito["validita"] = lancia("validita", str(RADICE / "analysis/validita.py"), str(cartella))  # dopo l'esportazione: legge eventi e Prometheus
         return esito
+
+
+def valori_cpu(percorso: Path) -> list[float]:
+    """La colonna `cpu_percentuale` di un file del campionatore (host.csv, riposo.csv); vuota se il file non c'è."""
+    try:
+        with open(percorso, newline="", encoding="utf-8") as f:
+            return [float(r["cpu_percentuale"]) for r in csv.DictReader(f) if r.get("cpu_percentuale")]
+    except (OSError, ValueError, KeyError):
+        return []
 
 
 def porta_udp_libera() -> int:
@@ -629,6 +684,8 @@ def main() -> None:
     parser.add_argument("--ripetizione", type=int, default=1)
     parser.add_argument("--ambiente", default="locale", help="cartella di data/ (predefinita: locale)")
     parser.add_argument("--contesto", default="kind-kintsugi")
+    parser.add_argument("--senza-controllo-cpu", action="store_true",
+                        help="non misura la CPU del Mac a riposo prima del reset (solo per le prove: meta.json lo dice)")
     a = parser.parse_args()
     parametri = leggi_parametri()
     piano = Piano(a.versione, a.carico, a.guasto, a.ripetizione, a.ritmo, a.mu1, parametri["run"],
@@ -642,7 +699,7 @@ def main() -> None:
     if shutil.which("caffeinate"):  # il Mac non va in stop finché questo processo è vivo (limite del 10/11)
         subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())])
     ambiente = AmbienteReale(a.contesto, tempo_massimo_kubectl_s=float(parametri["run"]["tempo_massimo_kubectl_s"]))
-    run = Run(piano, ambiente, cartella, info_host(), info_commit())
+    run = Run(piano, ambiente, cartella, info_host(), info_commit(), controllo_cpu=not a.senza_controllo_cpu)
     codice = run.esegui()
     stato = run.meta.get("stato")
     print(f"run {cartella.name}: {stato}" + (f" ({run.meta.get('motivo')})" if run.meta.get("motivo") else "")

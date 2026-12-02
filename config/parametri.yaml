@@ -60,6 +60,12 @@ run:
   attesa_coda_vuota_s: 300               # V3 e V5: prima di esportare si aspetta che `ordini` sia vuota, al massimo questo tempo
   tempo_massimo_kubectl_s: 120           # ogni comando kubectl dell'esportazione e del run: oltre, si considera appeso
   host_buco_massimo_s: 5                 # un buco più lungo nel campionamento della CPU (host.csv, un campione ogni 1,3 s circa) è uno stop del Mac o un campionamento fermo: il run non vale
+  # CPU del Mac a riposo, prima del reset (#154): se la media raggiunge la soglia il run non parte. È una scelta, non una misura:
+  # durante il run il cluster e JMeter si aggiungono a quello che c'è a riposo, e il picco più alto visto in una misura vera è il
+  # 47 % su 10 s (scalata di V4s, 30/11); 70 % (capacita.soglia_cpu_computer_percentuale) - 47 % = 23 %, per difetto 20 %.
+  # La durata è la finestra della soglia del run (capacita.cpu_finestra_s): circa 8 valori, uno ogni 1,3 s.
+  cpu_riposo_massima_percentuale: 20
+  cpu_riposo_misura_s: 10
 
 # --- Tempi e soglie -------------------------------------------------------------------
 tempi:
