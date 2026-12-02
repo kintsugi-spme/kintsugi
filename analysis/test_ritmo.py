@@ -302,6 +302,17 @@ def test_l_ultima_richiesta_un_poco_in_ritardo_e_ancora_nel_profilo():
     assert ritmo.oltre_il_profilo(invii, tratti)[1] == []
 
 
+def test_a_ritmo_alto_le_richieste_pochi_millisecondi_dopo_la_fine_sono_nel_profilo():
+    # Revisione della #150: in una scalata di V2 a 2000 richieste/s (un intervallo è 0,5 ms) JMeter ha scritto le ultime
+    # 8 richieste con lo stesso istante, 4 ms dopo la fine. Il margine minimo le tiene nel profilo; più in là no.
+    tratti = [(0, 10, 1000), (10, 20, 2000)]
+    invii = invii_a_profilo(tratti)
+    invii[-8:] = [INIZIO + 20.004] * 8
+    tardiva = INIZIO + 20 + 2 * ritmo.MARGINE_MINIMO_S
+    dentro, oltre = ritmo.oltre_il_profilo(invii + [tardiva], tratti)
+    assert dentro == invii and oltre == [tardiva]
+
+
 def test_da_riga_di_comando_le_richieste_oltre_il_profilo_rendono_il_run_da_esaminare(tmp_path, monkeypatch, capsys):
     # Prima della #149: ZeroDivisionError nelle finestre dopo la fine del profilo, dove il ritmo chiesto è 0.
     tratti = [(0, 120, 10), (120, 180, 100), (180, 300, 10)]

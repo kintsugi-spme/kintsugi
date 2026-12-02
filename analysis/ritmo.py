@@ -40,7 +40,8 @@ lì il ritmo chiesto è 0 e uno scarto non ha senso. Lo script dice quante sono 
 («il run va esaminato»). Con JMeter non succede, perché si ferma alla fine del suo programma; succede con un
 `client.csv` modificato o con un client che continua a inviare. Una richiesta oltre la fine per meno di un
 intervallo tra due arrivi dell'ultimo tratto conta ancora nel profilo. L'ultima richiesta è prevista un
-intervallo prima della fine, quindi può tardare fino a quasi due intervalli.
+intervallo prima della fine, quindi può tardare fino a quasi due intervalli. Il margine non scende sotto
+MARGINE_MINIMO_S: a ritmi alti un intervallo dura meno dei millisecondi con cui JMeter raggruppa gli istanti di invio.
 """
 
 import argparse
@@ -58,6 +59,11 @@ PARAMETRI = Path(__file__).resolve().parents[1] / "config" / "parametri.yaml"
 FINESTRA_S = 10.0
 # Quante finestre fuori tolleranza si elencano: il resto si conta soltanto.
 FINESTRE_ELENCATE = 5
+# Il margine oltre la fine del profilo non scende sotto questo valore (revisione della #150). JMeter scrive gli istanti
+# di invio a gruppi di qualche millisecondo: in una scalata di V2 del 30/11, a 2000 richieste/s (un intervallo è
+# 0,5 ms), le ultime 8 richieste hanno lo stesso istante, 4 ms dopo la fine. 0,1 s sta molto sopra quei millisecondi
+# e molto sotto un client che continua a inviare dopo la fine.
+MARGINE_MINIMO_S = 0.1
 
 Finestra = tuple[float, int, float]  # (istante di inizio, richieste inviate, scarto in %)
 Tratto = tuple[float, float, float]  # (inizio, fine, ritmo): secondi dalla prima richiesta e richieste al secondo
@@ -134,7 +140,8 @@ def finestre(invii: list[float], ritmo_chiesto: float | list[Tratto], durata_s: 
 
 
 def oltre_il_profilo(invii: list[float], ritmo_chiesto: float | list[Tratto]) -> tuple[list[float], list[float]]:
-    """Gli invii dentro il profilo e quelli partiti dopo la sua fine (più un intervallo tra due arrivi).
+    """Gli invii dentro il profilo e quelli partiti dopo la sua fine (più un intervallo tra due arrivi, e almeno
+    MARGINE_MINIMO_S).
 
     `invii` è ordinata. Con un ritmo costante il profilo non finisce: sono tutti dentro.
     """
@@ -142,7 +149,7 @@ def oltre_il_profilo(invii: list[float], ritmo_chiesto: float | list[Tratto]) ->
     _, fine, r = max(tratti, key=lambda t: t[1])
     if math.isinf(fine) or not invii:  # senza invii ci pensa ritmo_medio a dare l'errore
         return invii, []
-    limite = min(zero(invii, tratti), invii[0]) + fine + 1 / r
+    limite = min(zero(invii, tratti), invii[0]) + fine + max(1 / r, MARGINE_MINIMO_S)
     k = bisect_left(invii, limite)
     return invii[:k], invii[k:]
 
