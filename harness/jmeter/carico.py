@@ -1,15 +1,18 @@
 """Il carico della campagna con JMeter (issue #116, #117): lancia carico.jmx e scrive client.csv.
 
     python harness/jmeter/carico.py --ritmo 50 --durata 180 --uscita data/locale/<run-id>/client.csv
-    python harness/jmeter/carico.py --profilo w2 --mu1 20 --uscita data/locale/<run-id>/client.csv
+    python harness/jmeter/carico.py --profilo w2 --mu1 17.7 --uscita data/locale/<run-id>/client.csv
+    python harness/jmeter/carico.py --profilo gradini --gradini 20,40,60 --uscita data/locale/<run-id>/client.csv
 
-Due profili:
+Tre profili:
 
     costante   W1 e W3: `--ritmo` ordini al secondo per `--durata` secondi
     w2         base, picco e di nuovo base, rispetto alla capacità di un worker `--mu1` (capitolo «Protocollo di
                misura»): base al carichi.w2_base_percentuale_mu1 % di mu1, picco al carichi.w2_picco_percentuale_mu1 %
                per carichi.w2_durata_picco_s secondi dal minuto carichi.w2_inizio_picco_minuto. Durata predefinita: fino
                alla fine della finestra del costo (carichi.w2_finestra_costo_min dopo l'inizio del picco)
+    gradini    un gradino per ogni ritmo di `--gradini`, ognuno di capacita.durata_gradino_s secondi: la scalata con cui
+               si misura la capacità di una versione (#127, harness/capacita/scalata.py)
 
 Il profilo diventa il programma degli arrivi dell'Open Model Thread Group (modello aperto, arrivi regolari) e si
 scrive anche in `carico.json`, nella cartella del run: `analysis/ritmo.py` lo legge da lì per sapere quale ritmo
@@ -39,6 +42,18 @@ PIANO = QUI / "carico.jmx"
 PARAMETRI = QUI.parents[1] / "config" / "parametri.yaml"
 COLONNE = ["ts_invio", "id", "esito", "tempo_risposta_s"]
 HEAP_PREDEFINITO = "512m"
+# JMeter usa un thread per ogni richiesta che aspetta ancora la risposta (Open Model Thread Group). macOS lascia a un
+# processo al massimo 4096 thread (`sysctl kern.num_taskthreads`; anche un programma Python qualsiasi si ferma a 4095),
+# compresa la trentina di JMeter stesso: arrivato lì, JMeter non riesce più a crearne, smette di inviare senza scrivere
+# un errore e resta acceso a non fare niente. Provato su V2 satura (#127, 30/11/2026), gradino a 2500 ordini/s:
+#   timeout 2 s    → 4094 thread dopo 6 s, invii fermi dopo 4 s, processo acceso e inattivo
+#   timeout 0,5 s  → al massimo 3601 thread, tutte le 125 000 richieste inviate in 50 s, JMeter esce da solo
+# Le richieste in attesa si stimano con ritmo × timeout (1250 nel secondo caso), ma il picco dei thread è stato 2,9 volte
+# più alto. Non so perché: la durata media di una richiesta era 0,36 s, sotto il timeout, e i thread sono arrivati a
+# raffiche (da qualche centinaio a quasi 2800 nel giro di pochi secondi); nella stessa prova il Mac ha anche finito le
+# porte per le connessioni (49 000 richieste su 125 000 non sono partite: «Can't assign requested address»).
+# Il limite 1200 è un margine su quel fattore: 1200 × 2,9 = 3480 thread, sotto 4096.
+LIMITE_RICHIESTE_APERTE = 1200
 
 
 @dataclass(frozen=True)
@@ -53,6 +68,21 @@ def profilo_costante(ritmo: float, durata_s: float) -> list[Tratto]:
     if ritmo <= 0 or durata_s <= 0:
         raise ValueError("ritmo e durata devono essere positivi")
     return [Tratto(0, durata_s, ritmo)]
+
+
+def profilo_gradini(ritmi: list[float], durata_gradino_s: float) -> list[Tratto]:
+    """Un gradino per ritmo, uno dopo l'altro, tutti della stessa durata: la scalata che misura la capacità (#127)."""
+    if not ritmi or durata_gradino_s <= 0 or any(r <= 0 for r in ritmi):
+        raise ValueError("servono ritmi positivi e una durata del gradino positiva")
+    return [Tratto(i * durata_gradino_s, (i + 1) * durata_gradino_s, r) for i, r in enumerate(ritmi)]
+
+
+def leggi_gradini(testo: str) -> list[float]:
+    """«20,40,60» diventa [20.0, 40.0, 60.0]."""
+    try:
+        return [float(x) for x in testo.split(",")]
+    except ValueError as errore:
+        raise ValueError(f"--gradini vuole numeri separati da virgole (per esempio 20,40,60): {testo!r}") from errore
 
 
 def profilo_w2(mu1: float, carichi: dict, durata_s: float | None = None) -> list[Tratto]:
@@ -89,6 +119,12 @@ def proprieta(url: str, tratti: list[Tratto], timeout_s: float) -> dict[str, str
     """Le proprietà che carico.jmx legge (-Jnome=valore) e quelle che dicono a JMeter come salvare i risultati."""
     if timeout_s <= 0:
         raise ValueError("il timeout deve essere positivo")
+    aperte = max(t.ritmo for t in tratti) * timeout_s
+    if aperte > LIMITE_RICHIESTE_APERTE:
+        raise ValueError(
+            f"con un ritmo massimo di {max(t.ritmo for t in tratti):g} ordini/s e un timeout di {timeout_s:g} s possono "
+            f"esserci fino a {aperte:g} richieste in volo insieme (stima), più di {LIMITE_RICHIESTE_APERTE}: JMeter usa un "
+            "thread per richiesta e macOS ne lascia 4096 a un processo, poi JMeter smette di inviare in silenzio")
     parti = urlsplit(url)
     if parti.scheme != "http" or not parti.hostname:
         raise ValueError(f"indirizzo non valido: {url} (serve http://host:porta/percorso)")
@@ -180,10 +216,13 @@ def leggi_parametri() -> dict:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
-    parser.add_argument("--profilo", choices=["costante", "w2"], default="costante")
+    parser.add_argument("--profilo", choices=["costante", "w2", "gradini"], default="costante")
     parser.add_argument("--ritmo", type=float, help="ordini al secondo (profilo costante)")
     parser.add_argument("--durata", type=float, help="secondi di carico (obbligatoria per il profilo costante)")
     parser.add_argument("--mu1", type=float, help="capacità di un worker in ordini/s (profilo w2)")
+    parser.add_argument("--gradini", help="i ritmi dei gradini in ordini/s, separati da virgole (profilo gradini)")
+    parser.add_argument("--durata-gradino", type=float, default=None,
+                        help="secondi di ogni gradino (predefinito: capacita.durata_gradino_s)")
     parser.add_argument("--uscita", required=True, help="client.csv; carico.json, jmeter.jtl e jmeter.log vanno accanto")
     parser.add_argument("--url", default="http://localhost:8080/ordini")
     parser.add_argument("--timeout", type=float, default=None, help="secondi (predefinito: tempi.timeout_client_s)")
@@ -199,6 +238,12 @@ def main() -> None:
             if a.ritmo is None or a.durata is None:
                 parser.error("il profilo costante vuole --ritmo e --durata")
             tratti = profilo_costante(a.ritmo, a.durata)
+        elif a.profilo == "gradini":
+            if a.gradini is None:
+                parser.error("il profilo gradini vuole --gradini, per esempio 20,40,60")
+            durata_gradino = (a.durata_gradino if a.durata_gradino is not None
+                              else float(parametri["capacita"]["durata_gradino_s"]))
+            tratti = profilo_gradini(leggi_gradini(a.gradini), durata_gradino)
         else:
             if a.mu1 is None:
                 parser.error("il profilo w2 vuole --mu1, la capacità di un worker")

@@ -133,6 +133,8 @@ jobs:
         run: pytest -q ../harness/run
       - name: Prove del generatore di carico (harness/jmeter)
         run: pytest -q ../harness/jmeter
+      - name: Prove della scalata che misura la capacità (harness/capacita)
+        run: pytest -q ../harness/capacita
 
   numeri:
     name: Numeri coerenti

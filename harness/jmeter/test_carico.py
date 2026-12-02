@@ -43,6 +43,28 @@ def test_w2_con_una_durata_scelta_e_che_non_taglia_il_picco():
         carico.profilo_w2(0, CARICHI)
 
 
+def test_i_gradini_sono_tratti_uno_dopo_l_altro_della_stessa_durata():
+    assert carico.profilo_gradini([20, 40, 60], 60) == [
+        carico.Tratto(0, 60, 20), carico.Tratto(60, 120, 40), carico.Tratto(120, 180, 60)]
+
+
+@pytest.mark.parametrize("ritmi,durata", [([], 60), ([20], 0), ([20, 0], 60), ([-5], 60)])
+def test_i_gradini_rifiutano_valori_non_positivi(ritmi, durata):
+    with pytest.raises(ValueError):
+        carico.profilo_gradini(ritmi, durata)
+
+
+def test_i_gradini_si_leggono_da_una_riga_separata_da_virgole():
+    assert carico.leggi_gradini("20,40.5, 60") == [20.0, 40.5, 60.0]
+    with pytest.raises(ValueError, match="separati da virgole"):
+        carico.leggi_gradini("20,abc")
+
+
+def test_il_programma_dei_gradini_ha_un_rate_doppio_per_ogni_gradino():
+    programma = carico.programma(carico.profilo_gradini([20, 40], 60), 3)
+    assert programma == "rate(20/sec) even_arrivals(60 sec) rate(20/sec) rate(40/sec) even_arrivals(60 sec) rate(40/sec) pause(3 sec)"
+
+
 def test_il_programma_fa_gradini_e_finisce_con_una_pausa():
     p = carico.programma(carico.profilo_w2(20, CARICHI), 3)
     assert p == ("rate(10/sec) even_arrivals(120 sec) rate(10/sec) "
@@ -69,6 +91,26 @@ def test_un_indirizzo_non_valido_si_rifiuta(url):
 def test_un_timeout_non_positivo_si_rifiuta():
     with pytest.raises(ValueError):
         carico.proprieta("http://localhost:8080/ordini", carico.profilo_costante(10, 10), 0)
+
+
+def test_un_ritmo_con_troppe_richieste_in_volo_si_rifiuta():
+    # JMeter apre un thread per richiesta in volo e macOS ne dà 4096 a un processo (#127): a 2500 ordini/s con timeout
+    # di 2 s possono essercene 5000, e JMeter smette di inviare senza dire niente.
+    with pytest.raises(ValueError, match="in volo"):
+        carico.proprieta("http://localhost:8080/ordini", carico.profilo_costante(2500, 60), 2)
+
+
+def test_i_ritmi_della_campagna_stanno_lontani_dal_limite_dei_thread():
+    # Il più alto è W3 su V2 (420 ordini/s, parametri.yaml) e una scalata arriva a 300: passano, con il timeout di 2 s.
+    for ritmo in (420, 300):
+        carico.proprieta("http://localhost:8080/ordini", carico.profilo_costante(ritmo, 60), 2)
+    assert 420 * 2 <= carico.LIMITE_RICHIESTE_APERTE
+
+
+def test_il_limite_guarda_il_gradino_piu_alto():
+    gradini = carico.profilo_gradini([100, 2000, 100], 60)  # 2000 ordini/s × 2 s = 4000 richieste in volo
+    with pytest.raises(ValueError, match="in volo"):
+        carico.proprieta("http://localhost:8080/ordini", gradini, 2)
 
 
 @pytest.mark.parametrize("codice,atteso", [

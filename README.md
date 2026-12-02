@@ -221,7 +221,7 @@ make v4s        # oppure V4s: come V4a, con replica sincrona
 make v5         # oppure V5: come V3, con i worker da 1 a 10 secondo la coda (KEDA, installato alla prima volta)
 python3 ../../harness/client/cliente.py --url http://localhost:8080/ordini --richieste 100 --ritmo 10 --timeout 2
 python3 ../../harness/jmeter/carico.py --ritmo 50 --durata 180 --uscita <cartella>/client.csv   # JMeter 5.5 o più
-python3 ../../harness/jmeter/carico.py --profilo w2 --mu1 20 --uscita <cartella>/client.csv   # W2: base, picco, base
+python3 ../../harness/jmeter/carico.py --profilo w2 --mu1 17.7 --uscita <cartella>/client.csv   # W2: base, picco, base
 make osservabilita  # Prometheus e kube-state-metrics sul nodo dati (D0019); lo fanno anche make v1 … make v5
 make togli      # toglie la versione accesa, dati compresi; il cluster, l'operatore di V4, KEDA e l'osservabilità restano
 make verifica   # i criteri di F3: V1-V3 funzionano e un crash F1 dà fermo e ripristino con i millisecondi (circa 10 minuti)
