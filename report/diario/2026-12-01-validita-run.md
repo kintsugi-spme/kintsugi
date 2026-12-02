@@ -1,6 +1,6 @@
 # 2026-12-01 — Validità di un run: criteri, CPU del Mac e riavvii dell'API
 
-**Chi:** Gianmarco · **Fase:** F4 · **Durata:** 1 h · **Issue:** #125 (criteri di validità di un run) · **PR:** da aprire (impilata sulla #152, la PR della #128)
+**Chi:** Gianmarco · **Fase:** F4 · **Durata:** 1 h · **Issue:** #125 (criteri di validità di un run) · **PR:** #153 (impilata sulla #152, la PR della #128)
 
 ## Cosa e perché
 
