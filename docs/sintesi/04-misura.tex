@@ -108,7 +108,7 @@ Il carico segue un \textbf{modello aperto}: le richieste partono a ritmo fisso a
 \textbf{ID} & \textbf{Profilo} & \textbf{Uso} \\
 \midrule
 W1 & costante, sotto la capacità & Tutti i run con guasto e i run di riferimento. Ritmo uguale per tutte le versioni: il \parametro{w1_percentuale_capacita_minima}\% della capacità della versione più lenta, così il carico non diventa un secondo fattore \\
-W2 & picco improvviso, poi ritorno alla base & Elasticità (RQ5). Base al \parametro{w2_base_percentuale_mu1}\% della capacità $\mu_1$ di un worker, picco al \parametro{w2_picco_percentuale_mu1}\% di $\mu_1$ per \parametro{w2_durata_picco_s}~s dal minuto 2: sopra 3 worker e sotto 10 \\
+W2 & picco improvviso, poi ritorno alla base & Elasticità (RQ5). Base al \parametro{w2_base_percentuale_mu1}\% della capacità $\mu_1$ di un worker, picco al \parametro{w2_picco_percentuale_mu1}\% di $\mu_1$ per \parametro{w2_durata_picco_s}~s dal minuto 2: sopra 3 worker e sotto 10 (con $\mu_1 = \parametro{mu1_ordini_s}$ ordini al secondo: base \parametro{w2_ritmo_base_ordini_s}, picco \parametro{w2_ritmo_picco_ordini_s}) \\
 W3 & sovraccarico prolungato & Comportamento oltre il limite, senza guasti, su V1, V2 e V3: \parametro{w3_percentuale_capacita}\% della capacità di ciascuna \\
 \bottomrule
 \end{tabularx}

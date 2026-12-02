@@ -1,7 +1,7 @@
 """Il carico della campagna con JMeter (issue #116, #117): lancia carico.jmx e scrive client.csv.
 
     python harness/jmeter/carico.py --ritmo 50 --durata 180 --uscita data/locale/<run-id>/client.csv
-    python harness/jmeter/carico.py --profilo w2 --mu1 20 --uscita data/locale/<run-id>/client.csv
+    python harness/jmeter/carico.py --profilo w2 --mu1 17.7 --uscita data/locale/<run-id>/client.csv
     python harness/jmeter/carico.py --profilo gradini --gradini 20,40,60 --uscita data/locale/<run-id>/client.csv
 
 Tre profili:

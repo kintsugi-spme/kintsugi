@@ -247,6 +247,21 @@ def controlla_partenza(kubectl, versione: str, massimo_s: float = 90.0, orologio
         raise ErroreScalata("; ".join(problemi))
 
 
+def controlli_computer(computer: dict, prova: bool) -> list[str]:
+    """Il Mac è nelle condizioni di misura? Solleva ErroreScalata se no (con `prova` il risparmio energetico e la batteria bassa
+    passano); restituisce gli avvisi da scrivere in `meta.json`."""
+    if computer["risparmio_energetico"] and not prova:
+        raise ErroreScalata("il risparmio energetico del Mac è acceso: il processore rallenta e la capacità non sarebbe quella del computer "
+                            "(Impostazioni di Sistema, Batteria, Modalità risparmio energetico: Mai). Con --prova parte lo stesso, per provare lo strumento")
+    if computer["alimentazione"] == "batteria" and (computer["batteria_percentuale"] or 100) < BATTERIA_MINIMA and not prova:
+        raise ErroreScalata(f"il Mac è a batteria al {computer['batteria_percentuale']} %, sotto il {BATTERIA_MINIMA} %: collega il caricatore "
+                            "(macOS può accendere da solo il risparmio energetico, e le misure non varrebbero)")
+    avvisi = ["il Mac è alimentato a batteria"] if computer["alimentazione"] == "batteria" else []
+    if computer["risparmio_energetico"]:
+        avvisi.append("il risparmio energetico è acceso: PROVA, i numeri non valgono")
+    return avvisi
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
     parser.add_argument("--versione", required=True, type=str.upper, choices=VERSIONI)
@@ -272,19 +287,14 @@ def main() -> None:
         sys.exit(f"errore: {errore}")
 
     computer = info_computer()
-    if computer["risparmio_energetico"] and not a.prova:
-        sys.exit("errore: il risparmio energetico del Mac è acceso: il processore rallenta e la capacità non sarebbe quella del computer "
-                 "(Impostazioni di Sistema, Batteria, Modalità risparmio energetico: Mai). Con --prova parte lo stesso, per provare lo strumento")
-    if computer["alimentazione"] == "batteria" and (computer["batteria_percentuale"] or 100) < BATTERIA_MINIMA and not a.prova:
-        sys.exit(f"errore: il Mac è a batteria al {computer['batteria_percentuale']} %, sotto il {BATTERIA_MINIMA} %: collega il caricatore "
-                 "(macOS può accendere da solo il risparmio energetico, e le misure non varrebbero)")
+    try:
+        avvisi = controlli_computer(computer, a.prova)
+    except ErroreScalata as errore:
+        sys.exit(f"errore: {errore}")
     # La cartella si crea solo dopo i controlli sul Mac: se la scalata non parte, in data/ non resta una cartella vuota.
     adesso = datetime.now(timezone.utc)
     cartella = RADICE / "data" / a.ambiente / f"capacita-{a.versione}-{adesso:%Y%m%d-%H%M%S}"
     cartella.mkdir(parents=True)
-    avvisi = ["il Mac è alimentato a batteria"] if computer["alimentazione"] == "batteria" else []
-    if computer["risparmio_energetico"]:
-        avvisi.append("il risparmio energetico è acceso: PROVA, i numeri non valgono")
     meta = {"versione": a.versione, "gradini": ritmi, "durata_gradino_s": parametri["capacita"]["durata_gradino_s"],
             "assestamento_gradino_s": parametri["capacita"]["assestamento_gradino_s"], "nota": a.nota,
             "prova": a.prova, "computer": computer, "commit": info_commit(), "ts_inizio": adesso.isoformat(timespec="seconds"), "avvisi": avvisi}

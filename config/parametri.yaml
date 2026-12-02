@@ -106,6 +106,11 @@ carichi:
   w2_durata_picco_s: 60
   w2_inizio_picco_minuto: 2
   w2_finestra_costo_min: 10              # costo in worker-secondi: dall'inizio del picco a 10 minuti dopo
+  # I ritmi di W2 in ordini al secondo, da capacita.mu1_ordini_s (17,7) per le percentuali qui sopra (D0023). Il picco sta sopra 3 worker (53)
+  # e sotto 10 (176,7). docs/scripts/parametri.py controlla che restino coerenti.
+  # Approvati da Francesco il 02/12/2026, prima dei run della campagna (D0023 accettata).
+  w2_ritmo_base_ordini_s: 8.85
+  w2_ritmo_picco_ordini_s: 88.5
   ritmo_tolleranza_percentuale: 5        # il ritmo inviato dal client resta entro questo scarto da quello chiesto
   # Ritmi dei carichi in ordini al secondo, dalle capacità misurate qui sotto (D0022, issue #127): la percentuale scritta sopra,
   # arrotondata per difetto. docs/scripts/parametri.py controlla che i due gruppi di numeri restino coerenti.
@@ -134,6 +139,19 @@ capacita:
   capacita_v3_ordini_s: 55
   capacita_v4a_ordini_s: 280
   capacita_v4s_ordini_s: 280
+  # Capacità dei worker di V3 (#128, D0023): si riempie la coda `ordini` con i worker spenti, poi si accendono k worker e si contano
+  # gli ordini salvati al secondo in una finestra, con la coda ancora piena.
+  svuotamento_ordini_in_coda: 20000      # ordini messi in coda prima di accendere i worker
+  svuotamento_ritmo_riempimento_ordini_s: 300
+  svuotamento_assestamento_s: 15          # dopo che tutti i worker sono pronti, prima della finestra
+  svuotamento_finestra_s: 60
+  svuotamento_sottofinestra_s: 10         # il ritmo di ogni blocco della finestra sta entro carichi.ritmo_tolleranza_percentuale dalla media
+  # Misurati sul MacBook M5 il 01/12/2026, in ordini al secondo salvati da k worker con la coda piena: il più basso di due misure, con un
+  # decimale (per difetto). μ1 è quello con un worker (D0023); con 10 worker è 10 volte μ1, meno lo 0,2 %.
+  # Approvati da Francesco il 02/12/2026 (D0023 accettata).
+  mu1_ordini_s: 17.7
+  capacita_3_worker_ordini_s: 53.0
+  capacita_10_worker_ordini_s: 176.7
 
 # --- Versioni e autoscaling -----------------------------------------------------------
 versioni:
@@ -145,5 +163,6 @@ keda:
   controllo_coda_s: 15                   # ritmo predefinito dell'autoscaler, da 1 a 10 worker
   controllo_keda_da_0_a_1_s: 30          # vale solo da 0 a 1 worker
   soglia_secondi_di_lavoro_per_worker: 2 # ordini in coda per worker = mu1 x 2 s, calcolato in F4
-  soglia_ordini_per_worker: 40           # provvisoria (F3): mu1 = 1 / tempi.tempo_servizio_s = 20 ordini/s, x 2 s; F4 la ricalcola da mu1 misurata
+  # La soglia qui sotto è approvata da Francesco il 02/12/2026 (D0023 accettata).
+  soglia_ordini_per_worker: 35           # capacita.mu1_ordini_s (17,7) x soglia_secondi_di_lavoro_per_worker (2 s) = 35,4, per difetto (D0023); in F3 era 40 (mu1 = 20, la stima)
   attesa_prima_di_togliere_s: 60         # il predefinito è 300 s
