@@ -4,6 +4,8 @@
 """
 
 import json
+import subprocess
+import time
 
 import pytest
 
@@ -150,3 +152,22 @@ def test_se_il_mac_non_va_bene_la_scalata_non_parte_e_non_lascia_una_cartella_vu
     with pytest.raises(SystemExit, match=messaggio):
         scalata.main()
     assert not (tmp_path / "data").exists()
+
+
+@pytest.mark.parametrize("risposta", ["errore", "senza riga"])
+def test_se_top_non_da_un_valore_il_campionatore_aspetta_invece_di_rilanciarlo_di_continuo(tmp_path, monkeypatch, risposta):
+    chiamate = []
+
+    def top(*argomenti, **opzioni):
+        chiamate.append(time.monotonic())
+        if risposta == "errore":
+            raise OSError("top non c'è")
+        return subprocess.CompletedProcess(argomenti, 0, stdout="Processes: 512 total\n", stderr="")
+
+    monkeypatch.setattr(scalata.subprocess, "run", top)
+    campionatore = scalata.Campionatore(tmp_path / "host.csv")
+    campionatore.avvia()
+    time.sleep(0.5)
+    campionatore.ferma()
+    assert len(chiamate) <= 2 and campionatore.campioni == 0  # senza la pausa sarebbero migliaia in mezzo secondo
+    assert (tmp_path / "host.csv").read_text(encoding="utf-8") == "ts,cpu_percentuale,user,sys\n"
