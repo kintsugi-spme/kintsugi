@@ -95,10 +95,24 @@ class FintoGuasto:
         return self.codice
 
 
+class FintoCampionamento:
+    """Il campionamento della CPU del computer: dice a che punto del run è partito e quando si è fermato."""
+
+    def __init__(self, amb):
+        self.amb = amb
+
+    def ferma(self):
+        self.amb.chiamate.append("campionamento fermato")
+        self.amb.campionamento_fermato_alle = self.amb.t
+
+
+CRITERI_BUONI = {"valido": True, "criteri": {"cpu": {"valido": True, "dettaglio": "CPU al 30 %"}}, "motivi": []}
+
+
 class Finto(run.Ambiente):
     def __init__(self, esito_reset=None, durata_guasto=4.3, carico_che_non_parte=False, durata_propria=None,
                  codice_guasto=0, guasto_senza_json=False, coda_vuota_dopo=None, broker_muto=False, json_subito=False,
-                 prima_lenta=None, intermittente=False, analisi=None):
+                 prima_lenta=None, intermittente=False, analisi=None, criteri=CRITERI_BUONI):
         self.t = INIZIO
         self.esito_reset = esito_reset or {"durata_s": 12.0, "problemi": []}
         self.durata_guasto = durata_guasto
@@ -110,7 +124,9 @@ class Finto(run.Ambiente):
         self.json_subito = json_subito  # guasto.json c'è prima del guasto, come se lo script l'avesse scritto e poi fosse uscito male
         self.prima_lenta = prima_lenta  # la prima richiesta finisce dopo tanti secondi
         self.intermittente = intermittente
-        self.analisi = analisi or {"esportazione": 0, "fermo": 0, "ritmo": 0}  # i codici di uscita di esportazione, fermo e ritmo
+        self.analisi = analisi or {"esportazione": 0, "fermo": 0, "ritmo": 0, "validita": 0}  # i codici di uscita delle analisi
+        self.criteri = criteri  # quello che analysis/validita.py scrive in meta.json (None: non scrive niente)
+        self.campionamento_fermato_alle = None
         self.processo_guasto = None
         self.controlli_coda: list[float] = []  # quando è stata guardata la coda
         self.guasto_alle = None
@@ -130,6 +146,14 @@ class Finto(run.Ambiente):
         if isinstance(self.esito_reset, Exception):
             raise self.esito_reset
         return self.esito_reset
+
+    def stato_computer(self):
+        return {"swap": "total = 2048.00M  used = 1117.50M  free = 930.50M  (encrypted)", "swap_usata_mib": 1117.5,
+                "carico": "{ 2.06 2.15 2.21 }", "carico_1_5_15_min": [2.06, 2.15, 2.21]}
+
+    def avvia_campionamento(self, cartella):
+        self.chiamate.append("campionamento")
+        return FintoCampionamento(self)
 
     def avvia_carico(self, piano, cartella):
         self.chiamate.append("carico")
@@ -162,6 +186,11 @@ class Finto(run.Ambiente):
 
     def dopo_il_run(self, piano, cartella):
         self.chiamate.append("analisi")
+        if self.criteri is not None:  # come fa validita.py: legge meta.json e ci aggiunge la sua chiave
+            percorso = cartella / "meta.json"
+            meta = json.loads(percorso.read_text())
+            meta["criteri_di_validita"] = self.criteri
+            percorso.write_text(json.dumps(meta))
         return dict(self.analisi)
 
 
@@ -184,7 +213,8 @@ def test_il_guasto_e_al_minuto_2_del_carico_e_il_run_finisce_due_minuti_dopo_il_
     assert meta["fine_osservazione"]["motivo"] == "ripristino più osservazione"
     assert amb.fermato_alle == pytest.approx(ripristino + 120, abs=1.5)  # non il tetto di 10 minuti
     assert amb.fermato_alle - t0 < 60 * RUN["tetto_min"]
-    assert amb.chiamate == ["reset", "carico", "guasto", "analisi"]  # prima il reset, il guasto in mezzo, poi l'analisi
+    # prima il reset, poi il campionamento della CPU e il carico, il guasto in mezzo, il campionamento finisce con il carico
+    assert amb.chiamate == ["reset", "campionamento", "carico", "guasto", "campionamento fermato", "analisi"]
 
 
 def test_il_ripristino_si_riconosce_durante_il_run_con_la_regola_di_fermo_py(tmp_path):
@@ -279,7 +309,7 @@ def test_meta_ha_commit_computer_configurazione_e_parametri(tmp_path):
     assert meta["commit"] == commit and meta["host"] == host
     assert meta["versione"] == "V2" and meta["guasto"] == "F1" and meta["carico"] == {"nome": "W1", "ritmo": 20.0, "mu1": None}
     assert meta["ripetizione"] == 1 and meta["parametri_run"]["guasto_al_minuto"] == 2
-    assert meta["run_id"] == "20261127-100000-prova" and meta["analisi"] == {"esportazione": 0, "fermo": 0, "ritmo": 0}
+    assert meta["run_id"] == "20261127-100000-prova" and meta["analisi"] == {"esportazione": 0, "fermo": 0, "ritmo": 0, "validita": 0}
 
 
 @pytest.mark.parametrize("p, motivo", [
@@ -523,6 +553,83 @@ def test_se_fermo_o_ritmo_escono_male_il_run_non_e_completato(tmp_path):
 def test_con_tutte_le_analisi_a_posto_il_run_e_completato(tmp_path):
     codice, _, meta = esegui(tmp_path, Finto())
     assert codice == 0 and meta["stato"] == "completato" and "motivo" not in meta
+
+
+# --- la validità del run (#125) ---
+
+def test_meta_ha_swap_e_carico_del_mac_all_inizio(tmp_path):
+    _, _, meta = esegui(tmp_path, Finto())
+    assert meta["computer_all_inizio"]["swap_usata_mib"] == 1117.5 and meta["computer_all_inizio"]["carico_1_5_15_min"] == [2.06, 2.15, 2.21]
+
+
+def test_il_campionamento_della_cpu_finisce_con_il_carico_prima_dell_analisi(tmp_path):
+    amb = Finto()
+    esegui(tmp_path, amb)
+    assert amb.chiamate.index("campionamento fermato") < amb.chiamate.index("analisi")
+    assert amb.campionamento_fermato_alle == pytest.approx(amb.fermato_alle, abs=0.1)  # nello stesso istante in cui si ferma il carico
+
+
+def test_i_criteri_scritti_da_validita_restano_in_meta(tmp_path):
+    # `Run` riscrive meta.json dalla sua copia in memoria: l'esito di validita.py non deve andare perso
+    _, _, meta = esegui(tmp_path, Finto())
+    assert meta["criteri_di_validita"] == CRITERI_BUONI
+
+
+def test_un_criterio_di_validita_non_rispettato_rende_il_run_completato_con_problemi(tmp_path):
+    criteri = {"valido": False, "motivi": ["cpu: CPU del computer al massimo 85.0 % (media su 10 s), soglia 70 %"],
+               "criteri": {"cpu": {"valido": False, "dettaglio": "CPU al 85 %"}}}
+    amb = Finto(analisi={"esportazione": 0, "fermo": 0, "ritmo": 0, "validita": 1}, criteri=criteri)
+    codice, _, meta = esegui(tmp_path, amb)
+    assert codice == 1 and meta["stato"] == "completato con problemi"
+    assert meta["motivo"] == "run non valido: cpu: CPU del computer al massimo 85.0 % (media su 10 s), soglia 70 %"
+    assert meta["criteri_di_validita"]["valido"] is False  # il run è arrivato in fondo ma la misura non vale
+
+
+def test_se_validita_non_scrive_niente_meta_dice_none_e_il_motivo_rimanda_al_file(tmp_path):
+    amb = Finto(analisi={"esportazione": 0, "fermo": 0, "ritmo": 0, "validita": 2}, criteri=None)
+    codice, _, meta = esegui(tmp_path, amb)
+    assert codice == 1 and meta["criteri_di_validita"] is None and "vedi validita.txt" in meta["motivo"]
+
+
+def test_con_il_reset_fallito_il_campionamento_non_parte(tmp_path):
+    amb = Finto(esito_reset={"durata_s": None, "problemi": ["api non pronta"]})
+    esegui(tmp_path, amb)
+    assert "campionamento" not in amb.chiamate
+
+
+def test_se_jmeter_non_invia_nulla_il_campionamento_si_ferma_lo_stesso(tmp_path):
+    amb = Finto(carico_che_non_parte=True)
+    esegui(tmp_path, amb)
+    assert amb.chiamate[-1] == "campionamento fermato"
+
+
+def test_un_errore_a_meta_ferma_anche_il_campionamento(tmp_path):
+    amb = Finto()
+    amb.ordini_in_attesa = lambda: (_ for _ in ()).throw(RuntimeError("kubectl è morto"))
+    with pytest.raises(RuntimeError):
+        esegui(tmp_path, amb, piano(versione="V3"))
+    assert amb.chiamate[-1] == "campionamento fermato"
+
+
+def test_lo_stato_del_computer_legge_swap_e_carico(monkeypatch):
+    uscite = {"vm.swapusage": "total = 3072.00M  used = 1700.25M  free = 1371.75M  (encrypted)", "vm.loadavg": "{ 4.12 3.50 3.30 }"}
+    monkeypatch.setattr(run.scalata, "comando", lambda *argomenti: uscite[argomenti[-1]])
+    stato = run.stato_computer()
+    assert stato["swap_usata_mib"] == 1700.25 and stato["carico_1_5_15_min"] == [4.12, 3.5, 3.3]
+    assert stato["swap"].startswith("total = 3072")  # il testo di sysctl resta com'è
+
+
+def test_lo_stato_del_computer_con_testo_inatteso_non_inventa_numeri(monkeypatch):
+    monkeypatch.setattr(run.scalata, "comando", lambda *argomenti: "")
+    assert run.stato_computer() == {"swap": "", "swap_usata_mib": None, "carico": "", "carico_1_5_15_min": None}
+
+
+def test_i_criteri_si_leggono_da_meta_json(tmp_path):
+    assert run.leggi_criteri(tmp_path) is None  # niente meta.json
+    (tmp_path / "meta.json").write_text(json.dumps({"stato": "completato"}))
+    assert run.leggi_criteri(tmp_path) is None
+    (tmp_path / "meta.json").write_text(json.dumps({"criteri_di_validita": {"valido": True}}))
+    assert run.leggi_criteri(tmp_path) == {"valido": True}
 
 
 # --- il lettore del jtl con righe su più linee e byte spezzati ---

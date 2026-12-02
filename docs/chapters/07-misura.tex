@@ -197,9 +197,12 @@ Un run è valido se:
 \begin{itemize}
   \item il reset è stato completato e verificato;
   \item il ritmo effettivamente inviato resta entro $\pm$\parametro{ritmo_tolleranza_percentuale}\% di quello previsto, anche durante il guasto;
-  \item la CPU del computer resta sotto la soglia fissata nella fase F4 (\parametro{soglia_cpu_computer_percentuale}\% di tutti i core, in media su \parametro{cpu_finestra_s}~s, D0022) e non si verificano esaurimenti di memoria.
+  \item la CPU del computer resta sotto la soglia fissata nella fase F4 (\parametro{soglia_cpu_computer_percentuale}\% di tutti i core, in media su \parametro{cpu_finestra_s}~s, D0022);
+  \item non si verificano esaurimenti di memoria: nessun contenitore terminato per memoria esaurita (\texttt{OOMKilled}) e nessun evento di Kubernetes di memoria finita o di nodo caduto;
+  \item il computer non va in stop durante il carico: se va in stop, le richieste in corso scadono e l'orologio della macchina virtuale di Docker viene corretto al risveglio. Si riconosce dal campionamento della CPU, che ha un valore ogni 1,3~s circa e con lo stop ha un buco più lungo di \parametro{host_buco_massimo_s}~s;
+  \item nessuna copia dell'API si è riavviata senza essere il bersaglio del guasto (D0024): le sonde con timeout di 1~s possono riavviare una copia lenta ma sana, e il riavvio sposterebbe il fermo misurato.
 \end{itemize}
-Un run non valido viene scartato e ripetuto, annotando il motivo nel diario.
+I controlli si fanno a fine run con \texttt{analysis/validita.py}, che scrive l'esito di ognuno nel file \texttt{meta.json} del run. Un criterio che non si riesce a controllare, per esempio perché manca un file del run, vale come non rispettato. Un run non valido viene scartato e ripetuto, annotando il motivo nel diario.
 
 \section{Statistica}
 
