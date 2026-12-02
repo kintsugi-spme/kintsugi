@@ -317,6 +317,14 @@ def test_i_pod_di_prima_del_reset_non_sono_copie_del_run(tmp_path):
     assert risultato["criteri"]["riavvii_api"]["valido"] and "3 copie" in risultato["criteri"]["riavvii_api"]["dettaglio"]
 
 
+def test_una_copia_nata_dopo_il_carico_non_si_giudica(tmp_path):
+    # Revisione della #153: l'esportazione prende Prometheus fino a 60 s dopo l'ultima richiesta. Una copia nata lì
+    # (qui 30 s dopo la fine) non ha campioni durante il carico: prima validita.py cadeva con IndexError
+    nuova = [[quando(DURATA_S + s), validita.RIAVVII, "container=api;namespace=default;pod=api-nuova", 0] for s in (30, 45)]
+    risultato = valuta(run_buono(tmp_path, serie_extra=nuova))
+    assert risultato["criteri"]["riavvii_api"]["valido"] and "3 copie" in risultato["criteri"]["riavvii_api"]["dettaglio"]
+
+
 def test_un_riavvio_prima_del_carico_non_conta(tmp_path):
     # il contatore è già a 1 al primo campione dell'intervallo e non cresce: non è di questo run
     risultato = valuta(run_buono(tmp_path, riavvii={"api-bbb": lambda t: 1}))

@@ -223,6 +223,8 @@ def criterio_riavvii_api(cartella: Path, da: float, a: float) -> Esito:
         if punti[-1][0] < da:  # un pod che non c'è più quando il carico parte (quelli di prima del reset): non è del run
             continue
         dentro = [v for t, v in punti if da - MARGINE_S <= t <= a + MARGINE_S]
+        if not dentro:  # nata dopo il carico, nel minuto in più dell'esportazione: durante il carico non c'era
+            continue
         visti += 1
         pod = e.get("pod", "?")
         if pod not in bersagli and dentro[-1] > dentro[0]:
