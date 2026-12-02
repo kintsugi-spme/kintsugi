@@ -59,6 +59,7 @@ run:
   senza_guasti_min: 5                    # riscaldamento + riferimento + 3 di osservazione
   attesa_coda_vuota_s: 300               # V3 e V5: prima di esportare si aspetta che `ordini` sia vuota, al massimo questo tempo
   tempo_massimo_kubectl_s: 120           # ogni comando kubectl dell'esportazione e del run: oltre, si considera appeso
+  host_buco_massimo_s: 5                 # un buco più lungo nel campionamento della CPU (host.csv, un campione ogni 1,3 s circa) è uno stop del Mac o un campionamento fermo: il run non vale
 
 # --- Tempi e soglie -------------------------------------------------------------------
 tempi:

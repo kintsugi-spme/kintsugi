@@ -9,7 +9,9 @@ Crea `data/locale/<run-id>/` e, nell'ordine:
 
   1. scrive `meta.json` (configurazione, hash del commit, nome e memoria del computer, memoria di Docker);
   2. lancia il reset (harness/reset): se fallisce il run non parte e `meta.json` dice perché (codice 2);
-  3. avvia JMeter (harness/jmeter/carico.py): riscaldamento e riferimento sono i primi minuti del carico;
+  3. annota swap, carico e risparmio energetico del Mac (`computer_all_inizio` in `meta.json`: con la memoria piena kind
+     smette di rispondere, limite del 19/11; con il risparmio energetico il processore rallenta), avvia il campionamento della CPU del computer (`host.csv`, un valore ogni 1,3 s circa, fino alla
+     fine del carico) e avvia JMeter (harness/jmeter/carico.py): riscaldamento e riferimento sono i primi minuti del carico;
   4. inietta il guasto al minuto `run.guasto_al_minuto` del carico (harness/faults, con `--alle`: tutto si
      prepara prima e il segnale parte a quell'istante). Il minuto si conta dalla prima richiesta di JMeter.
      Se lo script del guasto non scrive `guasto.json` (il segnale non è partito) il run si ferma subito con
@@ -33,9 +35,11 @@ Crea `data/locale/<run-id>/` e, nell'ordine:
      si calcola a fine run, con db.csv. Senza guasto il run dura `run.senza_guasti_min`;
   6. ferma JMeter, poi esporta (harness/esporta: db.csv, falliti.csv, duplicati.csv, events.csv, prometheus.csv e
      categorie.py), poi lancia analysis/fermo.py e analysis/ritmo.py e ne salva l'uscita in `fermo.txt` e
-     `ritmo.txt`. Se uno dei tre esce con un codice diverso da 0 (esportazione con anomalie, fermo che non si calcola,
-     ritmo fuori tolleranza) il run è `completato con problemi` e il codice di uscita è 1. I criteri di validità
-     (#125) si aggiungeranno qui.
+     `ritmo.txt`. Infine analysis/validita.py (#125) controlla i criteri di validità, scrive l'esito di ognuno in
+     `criteri_di_validita` di `meta.json` e l'uscita in `validita.txt`. Se uno di questi esce con un codice diverso da 0
+     (esportazione con anomalie, fermo che non si calcola, ritmo fuori tolleranza, un criterio di validità non
+     rispettato) il run è `completato con problemi` e il codice di uscita è 1. Un run vale se il suo `stato` è
+     `completato` e `criteri_di_validita.valido` è vero: va scartato e ripetuto altrimenti.
 
 
 Il Mac non deve andare in stop durante il run (limite del 10/11): lo script si fa tenere sveglio con `caffeinate -i`
@@ -48,6 +52,7 @@ import csv
 import io
 import json
 import os
+import re
 import shutil
 import signal
 import socket
@@ -59,13 +64,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 RADICE = Path(__file__).resolve().parents[2]
-for sottocartella in ("analysis", "harness/reset", "harness/jmeter", "harness/esporta"):
+for sottocartella in ("analysis", "harness/reset", "harness/jmeter", "harness/esporta", "harness/capacita"):
     sys.path.insert(0, str(RADICE / sottocartella))
 
 import carico as modulo_carico  # noqa: E402
 import esporta  # noqa: E402
 import fermo  # noqa: E402
 import reset as modulo_reset  # noqa: E402
+import scalata  # noqa: E402
 from categorie import ErroreDati, esito_positivo  # noqa: E402
 
 PARAMETRI = RADICE / "config" / "parametri.yaml"
@@ -227,6 +233,28 @@ def info_commit() -> dict:
     return {"hash": git("rev-parse", "HEAD"), "modificato": bool(git("status", "--porcelain"))}
 
 
+def stato_computer() -> dict:
+    """Swap, carico e risparmio energetico del Mac, per `meta.json`. Il testo di `sysctl` resta com'è; accanto ci sono i
+    numeri (None se il testo non è quello atteso). `risparmio_energetico` è None se `pmset` non risponde: per
+    analysis/validita.py vuol dire «non si sa», quindi il run non vale."""
+    swap = scalata.comando("sysctl", "-n", "vm.swapusage")
+    carico = scalata.comando("sysctl", "-n", "vm.loadavg")
+    pmset = scalata.comando("pmset", "-g")
+    usata = re.search(r"used = ([\d.,]+)M", swap)
+    numeri = [float(x.replace(",", ".")) for x in re.findall(r"\d+[.,]\d+", carico)]
+    return {"swap": swap, "swap_usata_mib": float(usata.group(1).replace(",", ".")) if usata else None,
+            "carico": carico, "carico_1_5_15_min": numeri if len(numeri) == 3 else None,
+            "risparmio_energetico": scalata.risparmio_energetico(pmset) if pmset else None}
+
+
+def leggi_criteri(cartella: Path) -> dict | None:
+    """`criteri_di_validita` scritto da analysis/validita.py in meta.json; None se non c'è."""
+    try:
+        return json.loads((cartella / "meta.json").read_text(encoding="utf-8")).get("criteri_di_validita")
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
 def come_testo(secondi: float | None) -> str | None:
     return None if secondi is None else datetime.fromtimestamp(secondi, timezone.utc).isoformat(timespec="milliseconds")
 
@@ -237,6 +265,8 @@ class Ambiente:
     def orologio(self) -> float: ...
     def dormi(self, secondi: float) -> None: ...
     def reset(self, piano: Piano) -> dict: ...
+    def stato_computer(self) -> dict: ...  # swap, carico e risparmio energetico del Mac, all'inizio e alla fine del carico
+    def avvia_campionamento(self, cartella: Path): ...  # la CPU del computer in host.csv; .ferma()
     def avvia_carico(self, piano: Piano, cartella: Path): ...  # .nuove() .vivo() .ferma() .attendi()
     def avvia_guasto(self, piano: Piano, cartella: Path, alle: float): ...  # .vivo() .attendi() (il codice di uscita) .ferma()
     def ts_guasto(self, cartella: Path) -> float | None: ...
@@ -250,6 +280,7 @@ class Run:
         self.meta: dict = {}
         self.host, self.commit = host or {}, commit or {}
         self.guasto = None  # lo script del guasto, quando è stato lanciato
+        self.campionamento = None  # il campionamento della CPU del computer (host.csv), finché è acceso
         self.avvisi: list[str] = []  # cose che non fermano il run ma vanno lette (finiscono in meta.json)
 
     def scrivi_meta(self, **campi) -> None:
@@ -273,18 +304,30 @@ class Run:
         if esito_reset["problemi"]:
             self.scrivi_meta(stato="reset fallito", motivo="; ".join(esito_reset["problemi"]), ts_fine=come_testo(a.orologio()))
             return 2
-        # 3. il carico; qualunque cosa succeda da qui in poi, JMeter non deve restare acceso
-        carico = a.avvia_carico(p, self.cartella)
+        # 3. il Mac, il campionamento della sua CPU e il carico; qualunque cosa succeda da qui in poi, JMeter e il
+        # campionamento non devono restare accesi
+        self.scrivi_meta(computer_all_inizio=a.stato_computer())
+        self.campionamento = a.avvia_campionamento(self.cartella)
         try:
-            return self.dal_carico_in_poi(carico, inizio)
-        except BaseException as errore:
+            carico = a.avvia_carico(p, self.cartella)
             try:
-                carico.ferma()
-            finally:
-                guasto_fermato = self.ferma_guasto()
-            self.scrivi_meta(stato="errore", motivo=f"{type(errore).__name__}: {errore}", guasto_fermato=guasto_fermato,
-                             ts_fine=come_testo(a.orologio()))
-            raise
+                return self.dal_carico_in_poi(carico, inizio)
+            except BaseException as errore:
+                try:
+                    carico.ferma()
+                finally:
+                    guasto_fermato = self.ferma_guasto()
+                self.scrivi_meta(stato="errore", motivo=f"{type(errore).__name__}: {errore}", guasto_fermato=guasto_fermato,
+                                 ts_fine=come_testo(a.orologio()))
+                raise
+        finally:
+            self.ferma_campionamento()
+
+    def ferma_campionamento(self) -> None:
+        """Il campionamento della CPU finisce con il carico, prima dell'esportazione: dopo non c'è più niente da misurare."""
+        campionamento, self.campionamento = self.campionamento, None
+        if campionamento is not None:
+            campionamento.ferma()
 
     def ferma_guasto(self) -> bool:
         """Lo script del guasto aspetta il suo `--alle` e manda il segnale da solo: se il run si interrompe prima, deve
@@ -370,6 +413,7 @@ class Run:
         # 6. si ferma il carico, si esporta e si analizza
         carico.ferma()
         carico.attendi()
+        self.ferma_campionamento()
         guasto = self.guasto
         if guasto is not None and codice_guasto is None:
             codice_guasto = guasto.attendi()
@@ -377,18 +421,23 @@ class Run:
         fine = {"motivo": motivo, "ts": come_testo(fine_carico)}
         if p.versione in CON_CODA and p.guasto:
             fine["ordini_in_attesa"] = in_attesa  # None: non si è guardato (ripristino non avvenuto) o il broker non rispondeva
-        self.scrivi_meta(fine_osservazione=fine, guasto_codice_uscita=codice_guasto)
+        # di nuovo lo stato del Mac: il risparmio energetico può accendersi durante il run (macOS lo fa da solo a batteria
+        # bassa), e validita.py lo guarda all'inizio e alla fine, come le misure di capacità
+        self.scrivi_meta(fine_osservazione=fine, guasto_codice_uscita=codice_guasto, computer_a_fine=a.stato_computer())
         analisi = a.dopo_il_run(p, self.cartella)
+        criteri = leggi_criteri(self.cartella)  # lo ha scritto validita.py in meta.json: va tenuto, il file si riscrive da qui
         con_problemi = {nome: codice for nome, codice in analisi.items() if codice != 0}
         stato = {"stato": "completato"}
         if motivo == "guasto fallito":
             stato = {"stato": "guasto fallito", "motivo": f"lo script del guasto è uscito con codice {codice_guasto} e "
                                                           "guasto.json non c'è (vedi guasto.txt)"}
         elif con_problemi:
-            stato = {"stato": "completato con problemi",
-                     "motivo": "; ".join(f"{nome} è uscito con codice {codice} (vedi {nome}.txt)" for nome, codice in con_problemi.items())}
+            motivi = [f"{nome} è uscito con codice {codice} (vedi {nome}.txt)" for nome, codice in con_problemi.items() if nome != "validita"]
+            if "validita" in con_problemi:
+                motivi.append("run non valido: " + "; ".join((criteri or {}).get("motivi") or ["vedi validita.txt"]))
+            stato = {"stato": "completato con problemi", "motivo": "; ".join(motivi)}
         self.scrivi_meta(analisi=analisi, avvisi=self.avvisi, ts_fine=come_testo(a.orologio()),
-                         durata_s=round(a.orologio() - inizio, 1), criteri_di_validita=None, **stato)
+                         durata_s=round(a.orologio() - inizio, 1), criteri_di_validita=criteri, **stato)
         if motivo == "guasto fallito":
             return 3
         return 1 if con_problemi else 0
@@ -416,6 +465,14 @@ class AmbienteReale(Ambiente):
         parametri = leggi_parametri()
         r = modulo_reset.Reset(self.kubectl, modulo_reset.versione_attesa(piano.versione.lower(), parametri), self.ingresso)
         return r.esegui()
+
+    def stato_computer(self) -> dict:
+        return stato_computer()
+
+    def avvia_campionamento(self, cartella: Path):
+        campionatore = scalata.Campionatore(cartella / "host.csv")
+        campionatore.avvia()
+        return campionatore
 
     def avvia_carico(self, piano: Piano, cartella: Path):
         porta = porta_udp_libera()  # JMeter ascolta Shutdown e StopTestNow solo qui: non un altro JMeter rimasto acceso
@@ -458,6 +515,7 @@ class AmbienteReale(Ambiente):
         if piano.guasto and (cartella / "guasto.json").is_file():
             esito["fermo"] = lancia("fermo", str(RADICE / "analysis/fermo.py"), str(cartella))
         esito["ritmo"] = lancia("ritmo", str(RADICE / "analysis/ritmo.py"), str(cartella))
+        esito["validita"] = lancia("validita", str(RADICE / "analysis/validita.py"), str(cartella))  # dopo l'esportazione: legge eventi e Prometheus
         return esito
 
 

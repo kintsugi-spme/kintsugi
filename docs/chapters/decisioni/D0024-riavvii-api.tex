@@ -1,0 +1,28 @@
+\begin{decisione}{D0024}{Le copie dell'API riavviate fuori dal guasto rendono non valido il run}{Accettata}{02/12/2026}
+
+\contesto
+Le sonde di liveness dell'API (D0007: timeout di 1~s, soglia 3) guardano solo l'API e mai il database. Nelle prove di fase F3 delle copie sane sono state riavviate dalla sonda senza che nessun guasto le colpisse: il 17/11, con il database fermo subito dopo l'avvio, in 4 prove su 6 (con copie accese da più di 5 minuti, in 0 su 3; \texttt{/healthz} impiega a volte 0,3--0,9~s, vicino al timeout); il 18/11, mentre si riavviavano PostgreSQL e RabbitMQ, \texttt{/healthz} ha superato 1~s su più copie insieme e due sono state riavviate. Un riavvio così toglie una copia dal servizio per qualche secondo e sposta il fermo e gli ordini persi che il run misura: il guasto F4 finirebbe per misurare anche la sonda. I due limiti (17/11 e 18/11) chiedevano di \emph{contare} i riavvii, ma non erano un criterio di validità, e il capitolo «Protocollo di misura» (``Validità di un run'') non li nominava.
+
+\scelta
+\begin{itemize}
+  \item \textbf{Criterio.} Un run non è valido se una copia dell'API (il container \texttt{api}) si riavvia durante il carico senza essere un \emph{bersaglio del guasto}. I bersagli sono i pod scritti in \texttt{guasto.json}: F1 e F7 colpiscono una copia dell'API, e la sua ripartenza è il guasto (o la sua conseguenza), quindi non si giudica.
+  \item \textbf{Come si riconosce.} Dalle serie di Prometheus esportate nella cartella del run (\texttt{kube\_pod\_container\_status\_restarts\_total}): il contatore di una copia sale tra il primo e l'ultimo campione dell'intervallo del carico (dalla prima all'ultima richiesta, con 10~s di margine). Il reset verifica che i pod partano con 0 riavvii, quindi un contatore che sale è un riavvio avvenuto nel run.
+  \item \textbf{Che cosa succede.} Come per gli altri criteri: il run si scarta e si ripete, annotando il motivo nel diario. Il controllo lo fa \texttt{analysis/validita.py}, e l'esito sta nel file \texttt{meta.json} del run.
+\end{itemize}
+
+Le alternative scartate:
+\begin{itemize}
+  \item \emph{solo contare i riavvii e riportarli}: il fermo e gli ordini persi di quel run resterebbero un misto di guasto e di sonda, dentro la stessa mediana;
+  \item \emph{rendere non valido ogni riavvio, anche del bersaglio}: F1 e F7 riavviano una copia per costruzione, nessun run con questi guasti sarebbe mai valido;
+  \item \emph{allargare la sonda (timeout o soglia) per evitare i falsi riavvii}: cambia la configurazione che si misura (D0007, e le due configurazioni delle sonde del guasto F7), e non è lo scopo di questa decisione.
+\end{itemize}
+
+\conseguenze
+\begin{itemize}
+  \item Nei run veri provati per questa decisione (01/12/2026, V2, W1 a \parametro{w1_ritmo_ordini_s} ordini al secondo) nessuna copia dell'API si è riavviata: in 2 run con il guasto F4 e in 2 senza guasto. Sono pochi per dire quanto spesso capita. Il 17/11 succedeva in 4 prove su 6 fermando il database nei primi secondi dopo l'avvio delle copie; nei run della campagna il guasto arriva dopo due minuti di carico. Lo diranno i run F4 della campagna, e ogni run con un riavvio si scarta e si ripete.
+  \item Un riavvio di una copia non bersaglio che il guasto provoca davvero (per esempio il database fermo che rallenta \texttt{/healthz}) rende comunque il run non valido: per la definizione di questa decisione è un riavvio che il bersaglio non spiega. Se capiterà spesso, la campagna scarterà troppi run, e allora la decisione si riapre: o il criterio diventa «contare e riportare», o si cambiano le sonde (D0007).
+  \item I worker non fanno parte del criterio.
+  \item Il criterio guarda solo i riavvii del container \texttt{api}: una copia che esce e rientra nel servizio senza riavviarsi (un controllo di prontezza che fallisce) non lo fa scattare.
+\end{itemize}
+
+\end{decisione}

@@ -34,6 +34,7 @@ D0020 & Una connessione nuova per ogni ordine & accettata \\
 D0021 & Quanto rallentare il database nel guasto F5 & accettata \\
 D0022 & Che cosa è la capacità di una versione e come si misura & accettata \\
 D0023 & Che cosa è la capacità di un worker ($\mu_1$) e come si misura & accettata \\
+D0024 & Le copie dell'API riavviate fuori dal guasto rendono non valido il run & accettata \\
 \bottomrule
 \end{tabularx}
 \end{table}
@@ -71,6 +72,7 @@ Ritmo di W3 & per versione, il \parametro{w3_percentuale_capacita}\% della sua c
 Capacità di un worker $\mu_1$ & \parametro{mu1_ordini_s} ordini al secondo, con la coda piena; con 3 worker \parametro{capacita_3_worker_ordini_s} e con 10 \parametro{capacita_10_worker_ordini_s} (D0023) \\
 Ritmi di W2 & base \parametro{w2_ritmo_base_ordini_s} ordini al secondo (il \parametro{w2_base_percentuale_mu1}\% di $\mu_1$) e picco \parametro{w2_ritmo_picco_ordini_s} (il \parametro{w2_picco_percentuale_mu1}\%), sopra 3 worker e sotto 10 (D0023) \\
 Soglia di CPU del computer & \parametro{soglia_cpu_computer_percentuale}\% di tutti i core, in media su \parametro{cpu_finestra_s}~s: un run che la raggiunge non è valido (D0022) \\
+Copie dell'API riavviate fuori dal guasto & un run in cui una copia dell'API si riavvia senza essere il bersaglio del guasto non è valido (D0024) \\
 Latenza del guasto F5 & \parametro{f5_latenza_ms} ms aggiunti a ogni scambio con il database, per \parametro{f5_durata_s} s (D0021) \\
 Il worker considera troppo lenta una scrittura dopo & 1,5 s (come la deadline dell'API, D0008) \\
 Tempo previsto per escludere dal Service una copia bloccata (guasto F7): veloce / standard & circa 4 s / circa 31 s \\
@@ -108,3 +110,4 @@ I valori della configurazione \emph{standard} sono quelli predefiniti di Kuberne
 \input{chapters/decisioni/D0021-latenza-f5}
 \input{chapters/decisioni/D0022-capacita}
 \input{chapters/decisioni/D0023-capacita-worker}
+\input{chapters/decisioni/D0024-riavvii-api}
