@@ -4,6 +4,8 @@
 """
 
 import json
+import subprocess
+import time
 
 import pytest
 
@@ -134,3 +136,38 @@ def test_un_problema_che_non_passa_da_solo_non_si_aspetta():
     with pytest.raises(scalata.ErroreScalata, match="2 riavvii"):
         scalata.controlla_partenza(kubectl, "V3", orologio=orologio, dormi=orologio.dormi)
     assert orologio.t == 0
+
+
+@pytest.mark.parametrize("computer, messaggio", [
+    ({"risparmio_energetico": True, "alimentazione": "rete", "batteria_percentuale": 100}, "risparmio energetico"),
+    ({"risparmio_energetico": False, "alimentazione": "batteria", "batteria_percentuale": 10}, "a batteria"),
+])
+def test_se_il_mac_non_va_bene_la_scalata_non_parte_e_non_lascia_una_cartella_vuota(tmp_path, monkeypatch, computer, messaggio):
+    monkeypatch.setattr(scalata, "RADICE", tmp_path)
+    monkeypatch.setattr(scalata, "leggi_parametri", lambda: {"run": {"tempo_massimo_kubectl_s": 1}})
+    monkeypatch.setattr(scalata.esporta, "crea_kubectl", lambda contesto, tempo: None)
+    monkeypatch.setattr(scalata, "controlla_partenza", lambda kubectl, versione: None)
+    monkeypatch.setattr(scalata, "info_computer", lambda: computer)
+    monkeypatch.setattr("sys.argv", ["scalata.py", "--versione", "V2", "--gradini", "10,20"])
+    with pytest.raises(SystemExit, match=messaggio):
+        scalata.main()
+    assert not (tmp_path / "data").exists()
+
+
+@pytest.mark.parametrize("risposta", ["errore", "senza riga"])
+def test_se_top_non_da_un_valore_il_campionatore_aspetta_invece_di_rilanciarlo_di_continuo(tmp_path, monkeypatch, risposta):
+    chiamate = []
+
+    def top(*argomenti, **opzioni):
+        chiamate.append(time.monotonic())
+        if risposta == "errore":
+            raise OSError("top non c'è")
+        return subprocess.CompletedProcess(argomenti, 0, stdout="Processes: 512 total\n", stderr="")
+
+    monkeypatch.setattr(scalata.subprocess, "run", top)
+    campionatore = scalata.Campionatore(tmp_path / "host.csv")
+    campionatore.avvia()
+    time.sleep(0.5)
+    campionatore.ferma()
+    assert len(chiamate) <= 2 and campionatore.campioni == 0  # senza la pausa sarebbero migliaia in mezzo secondo
+    assert (tmp_path / "host.csv").read_text(encoding="utf-8") == "ts,cpu_percentuale,user,sys\n"

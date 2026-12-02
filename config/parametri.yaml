@@ -109,11 +109,13 @@ carichi:
   w2_finestra_costo_min: 10              # costo in worker-secondi: dall'inizio del picco a 10 minuti dopo
   # I ritmi di W2 in ordini al secondo, da capacita.mu1_ordini_s (17,7) per le percentuali qui sopra (D0023). Il picco sta sopra 3 worker (53)
   # e sotto 10 (176,7). docs/scripts/parametri.py controlla che restino coerenti.
+  # Approvati da Francesco il 02/12/2026, prima dei run della campagna (D0023 accettata).
   w2_ritmo_base_ordini_s: 8.85
   w2_ritmo_picco_ordini_s: 88.5
   ritmo_tolleranza_percentuale: 5        # il ritmo inviato dal client resta entro questo scarto da quello chiesto
   # Ritmi dei carichi in ordini al secondo, dalle capacità misurate qui sotto (D0022, issue #127): la percentuale scritta sopra,
   # arrotondata per difetto. docs/scripts/parametri.py controlla che i due gruppi di numeri restino coerenti.
+  # Approvati da Francesco il 02/12/2026, prima dei run della campagna (D0022 accettata).
   w1_ritmo_ordini_s: 27                  # 50 % della capacità più bassa (V3: 55)
   w3_ritmo_v1_ordini_s: 135              # 150 % della capacità di V1
   w3_ritmo_v2_ordini_s: 420              # 150 % della capacità di V2
@@ -126,10 +128,13 @@ capacita:
   assestamento_gradino_s: 10             # i primi secondi di ogni gradino non contano: il sistema si assesta sul ritmo nuovo
   crescita_coda_massima_percentuale: 2   # solo V3: la coda `ordini` non cresce più di così, in % del ritmo (i worker salvano almeno il 98%)
   # Soglia di CPU del computer (generatore e cluster stanno sullo stesso Mac): la media della CPU di tutti i core su una finestra
-  # mobile di `cpu_finestra_s` secondi. Un run che la raggiunge non misura più la versione (09-validita, D0022).
+  # mobile di `cpu_finestra_s` secondi. Un run che la raggiunge non è valido (09-validita, D0022). Il 70 % è una scelta, non una misura:
+  # il generatore ha tenuto il ritmo fino al 38 %, oltre non ci sono prove; il ritmo si controlla comunque in ogni run (D0022).
+  # Approvata da Francesco il 02/12/2026 (D0022 accettata).
   cpu_finestra_s: 10
   soglia_cpu_computer_percentuale: 70
   # Capacità misurate sul MacBook M5 il 30/11/2026, in ordini al secondo: l'ultimo gradino che regge, il più basso di due scalate.
+  # Approvate da Francesco il 02/12/2026 (D0022 accettata).
   capacita_v1_ordini_s: 90
   capacita_v2_ordini_s: 280
   capacita_v3_ordini_s: 55
@@ -144,6 +149,7 @@ capacita:
   svuotamento_sottofinestra_s: 10         # il ritmo di ogni blocco della finestra sta entro carichi.ritmo_tolleranza_percentuale dalla media
   # Misurati sul MacBook M5 il 01/12/2026, in ordini al secondo salvati da k worker con la coda piena: il più basso di due misure, con un
   # decimale (per difetto). μ1 è quello con un worker (D0023); con 10 worker è 10 volte μ1, meno lo 0,2 %.
+  # Approvati da Francesco il 02/12/2026 (D0023 accettata).
   mu1_ordini_s: 17.7
   capacita_3_worker_ordini_s: 53.0
   capacita_10_worker_ordini_s: 176.7
@@ -158,5 +164,6 @@ keda:
   controllo_coda_s: 15                   # ritmo predefinito dell'autoscaler, da 1 a 10 worker
   controllo_keda_da_0_a_1_s: 30          # vale solo da 0 a 1 worker
   soglia_secondi_di_lavoro_per_worker: 2 # ordini in coda per worker = mu1 x 2 s, calcolato in F4
+  # La soglia qui sotto è approvata da Francesco il 02/12/2026 (D0023 accettata).
   soglia_ordini_per_worker: 35           # capacita.mu1_ordini_s (17,7) x soglia_secondi_di_lavoro_per_worker (2 s) = 35,4, per difetto (D0023); in F3 era 40 (mu1 = 20, la stima)
   attesa_prima_di_togliere_s: 60         # il predefinito è 300 s

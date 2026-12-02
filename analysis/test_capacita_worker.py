@@ -125,6 +125,15 @@ def test_un_riavvio_di_un_pod_invalida_la_misura(tmp_path):
     assert any("riavvii" in p for p in analizza(tmp_path).problemi)
 
 
+@pytest.mark.parametrize("chiave, motivo", [("prova", "--prova"), ("risparmio_energetico_a_fine", "risparmio energetico")])
+def test_una_prova_o_il_risparmio_energetico_acceso_durante_la_misura_la_invalida(tmp_path, chiave, motivo):
+    scrivi_misura(tmp_path)
+    meta = json.loads((tmp_path / "meta.json").read_text(encoding="utf-8"))
+    (tmp_path / "meta.json").write_text(json.dumps(meta | {chiave: True}), encoding="utf-8")
+    m = analizza(tmp_path)
+    assert m.ritmo == pytest.approx(18) and not m.valida and any(motivo in p for p in m.problemi)
+
+
 def test_la_cpu_del_computer_sopra_la_soglia_su_una_finestra_invalida_la_misura(tmp_path):
     scrivi_misura(tmp_path)
     scrivi_host(tmp_path, lambda s: 80 if 30 <= s < 45 else 20)  # 15 s di fila all'80 %
