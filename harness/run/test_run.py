@@ -19,7 +19,8 @@ import run
 
 INIZIO = datetime(2026, 11, 27, 10, 0, 0, tzinfo=timezone.utc).timestamp()
 RUN = {"riscaldamento_min": 1, "riferimento_min": 1, "guasto_al_minuto": 2, "osservazione_dopo_ripristino_min": 2,
-       "ripristino_secondi_consecutivi": 5, "tetto_min": 10, "tetto_min_f6_e_w2": 15, "senza_guasti_min": 5}
+       "ripristino_secondi_consecutivi": 5, "tetto_min": 10, "tetto_min_f6_e_w2": 15, "senza_guasti_min": 5,
+       "cpu_riposo_massima_percentuale": 20, "cpu_riposo_misura_s": 10}
 
 
 def piano(guasto="F1", carico="W1", versione="V2"):
@@ -112,8 +113,9 @@ CRITERI_BUONI = {"valido": True, "criteri": {"cpu": {"valido": True, "dettaglio"
 class Finto(run.Ambiente):
     def __init__(self, esito_reset=None, durata_guasto=4.3, carico_che_non_parte=False, durata_propria=None,
                  codice_guasto=0, guasto_senza_json=False, coda_vuota_dopo=None, broker_muto=False, json_subito=False,
-                 prima_lenta=None, intermittente=False, analisi=None, criteri=CRITERI_BUONI, risparmio_che_si_accende=False):
+                 prima_lenta=None, intermittente=False, analisi=None, criteri=CRITERI_BUONI, risparmio_che_si_accende=False, cpu_a_riposo=(8.0,) * 8):
         self.t = INIZIO
+        self.valori_a_riposo = list(cpu_a_riposo)  # la CPU del Mac prima del reset, un valore ogni 1,25 s
         self.esito_reset = esito_reset or {"durata_s": 12.0, "problemi": []}
         self.durata_guasto = durata_guasto
         self.carico_che_non_parte = carico_che_non_parte
@@ -142,6 +144,11 @@ class Finto(run.Ambiente):
 
     def dormi(self, secondi):
         self.t += secondi
+
+    def cpu_a_riposo(self, cartella, secondi):
+        self.chiamate.append("riposo")
+        self.t += secondi
+        return list(self.valori_a_riposo)
 
     def reset(self, piano):
         self.chiamate.append("reset")
@@ -217,8 +224,8 @@ def test_il_guasto_e_al_minuto_2_del_carico_e_il_run_finisce_due_minuti_dopo_il_
     assert meta["fine_osservazione"]["motivo"] == "ripristino più osservazione"
     assert amb.fermato_alle == pytest.approx(ripristino + 120, abs=1.5)  # non il tetto di 10 minuti
     assert amb.fermato_alle - t0 < 60 * RUN["tetto_min"]
-    # prima il reset, poi il campionamento della CPU e il carico, il guasto in mezzo, il campionamento finisce con il carico
-    assert amb.chiamate == ["reset", "campionamento", "carico", "guasto", "campionamento fermato", "analisi"]
+    # prima la CPU a riposo e il reset, poi il campionamento della CPU e il carico, il guasto in mezzo, il campionamento finisce con il carico
+    assert amb.chiamate == ["riposo", "reset", "campionamento", "carico", "guasto", "campionamento fermato", "analisi"]
 
 
 def test_il_ripristino_si_riconosce_durante_il_run_con_la_regola_di_fermo_py(tmp_path):
@@ -257,17 +264,71 @@ def test_con_il_reset_fallito_il_run_non_parte_e_meta_dice_perche(tmp_path):
     amb = Finto(esito_reset={"durata_s": 9.0, "problemi": ["api-1 sta sul nodo dati, D0006 lo vuole su calcolo"]})
     codice, _, meta = esegui(tmp_path, amb)
     assert codice == 2
-    assert amb.chiamate == ["reset"]  # niente carico, niente guasto
+    assert amb.chiamate == ["riposo", "reset"]  # niente carico, niente guasto
     assert meta["stato"] == "reset fallito"
     assert "D0006 lo vuole su calcolo" in meta["motivo"]
     assert meta["reset"]["problemi"] and meta["versione"] == "V2"
+
+
+def test_con_la_cpu_alta_a_riposo_il_run_non_parte_e_non_fa_il_reset(tmp_path):
+    # #154: Teams e l'antivirus tengono il Mac al 35-40 % prima di partire: il Mac non è nelle condizioni di misura
+    amb = Finto(cpu_a_riposo=(35.0, 38.0, 41.0, 36.0, 40.0, 37.0, 39.0, 38.0))
+    codice, _, meta = esegui(tmp_path, amb)
+    assert codice == run.CPU_ALTA_A_RIPOSO == 4
+    assert amb.chiamate == ["riposo"]  # niente reset, niente carico
+    assert meta["stato"] == "CPU alta a riposo" and "reset" not in meta
+    assert meta["cpu_a_riposo"]["media_percentuale"] == 38.0 and meta["cpu_a_riposo"]["campioni"] == 8
+    assert not meta["cpu_a_riposo"]["parte"] and "38 %" in meta["motivo"] and "chiudi le altre applicazioni" in meta["motivo"]
+    assert "ts_fine" in meta
+
+
+def test_con_la_cpu_bassa_a_riposo_il_run_parte_come_prima(tmp_path):
+    amb = Finto(cpu_a_riposo=(12.0, 15.0, 9.0, 14.0, 11.0, 13.0, 10.0))
+    codice, _, meta = esegui(tmp_path, amb)
+    assert codice == 0 and meta["stato"] == "completato"
+    assert amb.chiamate[:2] == ["riposo", "reset"]
+    assert meta["cpu_a_riposo"] == {"campioni": 7, "secondi": 10.0, "soglia_percentuale": 20.0, "media_percentuale": 12.0,
+                                    "parte": True}
+
+
+def test_alla_soglia_il_run_non_parte(tmp_path):
+    # come il criterio `cpu` di validita.py: un run che la raggiunge non vale
+    amb = Finto(cpu_a_riposo=(20.0,) * 8)
+    codice, _, meta = esegui(tmp_path, amb)
+    assert codice == 4 and amb.chiamate == ["riposo"]
+
+
+def test_se_la_cpu_a_riposo_non_si_misura_il_run_non_parte(tmp_path):
+    # top non ha risposto: meno di 3 valori in 10 s. Non si sa, quindi non si parte (come «non verificabile» in validita.py)
+    amb = Finto(cpu_a_riposo=(5.0, 6.0))
+    codice, _, meta = esegui(tmp_path, amb)
+    assert codice == 4 and amb.chiamate == ["riposo"]
+    assert "non si è potuta misurare" in meta["motivo"] and "2 valori" in meta["motivo"]
+
+
+def test_senza_controllo_cpu_il_run_parte_e_meta_lo_dice(tmp_path):
+    # solo per le prove: la CPU alta non ferma il run, ma meta.json dice che il controllo è stato saltato
+    amb = Finto(cpu_a_riposo=(90.0,) * 8)
+    cartella = tmp_path / "data" / "locale" / "20261127-100000-prova"
+    codice = run.Run(piano(), amb, cartella, controllo_cpu=False).esegui()
+    meta = json.loads((cartella / "meta.json").read_text(encoding="utf-8"))
+    assert codice == 0 and "riposo" not in amb.chiamate
+    assert meta["cpu_a_riposo"] == {"saltato": True}
+
+
+def test_i_valori_della_cpu_si_leggono_dal_file_del_campionatore(tmp_path):
+    percorso = tmp_path / "riposo.csv"
+    percorso.write_text("ts,cpu_percentuale,user,sys\n2026-12-02T10:00:01.250+00:00,12.5,8.0,4.5\n"
+                        "2026-12-02T10:00:02.500+00:00,14.0,9.0,5.0\n", encoding="utf-8")
+    assert run.valori_cpu(percorso) == [12.5, 14.0]
+    assert run.valori_cpu(tmp_path / "manca.csv") == []
 
 
 def test_un_reset_che_si_interrompe_con_un_errore_ferma_il_run(tmp_path):
     amb = Finto(esito_reset=run.modulo_reset.ErroreReset("i pod non spariscono entro 180 s"))
     codice, _, meta = esegui(tmp_path, amb)
     assert codice == 2 and meta["stato"] == "reset fallito" and "180 s" in meta["motivo"]
-    assert amb.chiamate == ["reset"]
+    assert amb.chiamate == ["riposo", "reset"]
 
 
 def test_se_jmeter_non_invia_nulla_il_run_finisce_con_errore(tmp_path):

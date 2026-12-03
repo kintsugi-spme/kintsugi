@@ -189,7 +189,7 @@ I run senza guasti servono a più scopi. Il carico W1 su V1, V2, V3, V4a e V4s d
 \label{fig:matrice}
 \end{figure}
 
-I run si eseguono in \textbf{ordine casuale}, mescolando configurazioni e ripetizioni, così un eventuale degrado progressivo dell'ambiente non si concentra su una sola configurazione. A circa 5--6 minuti per run, la campagna richiede circa \parametro{ore_campagna_circa} ore di macchina (i 10 run di V3 con 1 worker sotto W2 durano circa 13 minuti ciascuno).
+I run si eseguono in \textbf{ordine casuale}, mescolando configurazioni e ripetizioni, così un eventuale degrado progressivo dell'ambiente non si concentra su una sola configurazione. L'ordine viene da un seme salvato con la campagna, quindi si può ricostruire. La campagna procede a \textbf{blocchi} di al più \parametro{blocco_ore} ore, e ogni blocco comincia con un run di controllo (W1 su V2 senza guasti, fuori dalla matrice): i run di controllo dei vari blocchi mostrano se l'ambiente è cambiato nel tempo. Un run non valido torna in fondo alla coda e si ripete più tardi; dopo \parametro{tentativi_massimi} tentativi non validi dello stesso run la campagna si ferma e l'ambiente va esaminato (D0025). Per ogni run, \texttt{analysis/risultati.py} scrive una riga in \texttt{risultati.csv}, con le grandezze che servono all'analisi. A circa 5--6 minuti per run, la campagna richiede circa \parametro{ore_campagna_circa} ore di macchina (i 10 run di V3 con 1 worker sotto W2 durano circa 13 minuti ciascuno). La stima non conta i reset, i run di controllo e i cambi di versione, che si misurano nella fase F4.
 
 \section{Validità di un run}
 
@@ -204,6 +204,8 @@ Un run è valido se:
   \item il risparmio energetico del computer è spento all'inizio e alla fine del carico: acceso, il processore rallenta e il run non misura il computer su cui è fissato il resto. macOS può accenderlo da solo, per esempio a batteria quasi scarica. È la stessa regola delle misure di capacità (D0022, D0023); se si accende e si spegne tra i due controlli non si vede.
 \end{itemize}
 I controlli si fanno a fine run con \texttt{analysis/validita.py}, che scrive l'esito di ognuno nel file \texttt{meta.json} del run. Un criterio che non si riesce a controllare, per esempio perché manca un file del run, vale come non rispettato. Un run non valido viene scartato e ripetuto, annotando il motivo nel diario.
+
+Prima del reset, \texttt{harness/run/run.py} misura per \parametro{cpu_riposo_misura_s}~s la CPU del computer a riposo, quando il cluster non riceve carico. Se la media raggiunge il \parametro{cpu_riposo_massima_percentuale}\%, il run non parte: il computer non è nelle condizioni di misura (altre applicazioni aperte) e il run rischierebbe di essere scartato dopo reset, carico ed esportazione. È una scelta prudente: può fermare anche un run che sarebbe stato valido, ma rilanciarlo dopo aver chiuso le applicazioni costa poco. Il controllo non prevede l'esito del run, verifica solo le condizioni di partenza. Il valore è scelto su misure: con il cluster acceso e senza carico il computer sta tra il 9 e il 13\% (V2, V4s e V5, misure del 03/12/2026), quindi la soglia lascia margine e scatta con un'applicazione che occupa due core. Il criterio sulla CPU a fine run resta com'è, perché la CPU può salire anche durante il run.
 
 \section{Statistica}
 
