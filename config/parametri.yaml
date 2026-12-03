@@ -43,6 +43,12 @@ matrice:
     configurazioni: ["W2 V5", "W2 V3 3 worker", "W2 V3 1 worker", "W2 V3 10 worker"]
 # F6 (perdita di un nodo) è facoltativo e non fa parte della matrice.
 
+# Come si esegue la campagna (D0025, issue #126): ordine casuale con un seme salvato, a blocchi (harness/campagna/campagna.py).
+campagna:
+  blocco_ore: 2                          # un blocco non comincia run nuovi dopo queste ore: il run in corso finisce, gli altri aspettano il blocco dopo
+  run_di_controllo: "W1 V2"              # all'inizio di ogni blocco, fuori dalla matrice e da run_totali (ripetizione 0)
+  tentativi_massimi: 3                   # un run non valido torna in fondo alla coda; al terzo tentativo dello stesso run la campagna si ferma
+
 # Stima scritta a mano: circa 5-6 minuti per run e circa 13 minuti per i 10 run di V3 con
 # 1 worker sotto W2. Il reset tra un run e l'altro non è contato: si misura in F4.
 ore_campagna_circa: 22

@@ -135,6 +135,8 @@ jobs:
         run: pytest -q ../harness/jmeter
       - name: Prove della scalata che misura la capacità (harness/capacita)
         run: pytest -q ../harness/capacita
+      - name: Prove della campagna in ordine casuale (harness/campagna)
+        run: pytest -q ../harness/campagna
 
   numeri:
     name: Numeri coerenti
