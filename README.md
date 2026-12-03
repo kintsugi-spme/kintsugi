@@ -225,6 +225,7 @@ python3 ../../harness/jmeter/carico.py --profilo w2 --mu1 17.7 --uscita <cartell
 make osservabilita  # Prometheus e kube-state-metrics sul nodo dati (D0019); lo fanno anche make v1 … make v5
 make togli      # toglie la versione accesa, dati compresi; il cluster, l'operatore di V4, KEDA e l'osservabilità restano
 make verifica   # i criteri di F3: V1-V3 funzionano e un crash F1 dà fermo e ripristino con i millisecondi (circa 10 minuti)
+make verifica-m4   # i cinque criteri di F4, prima della campagna; file e riassunto in data/verifica-m4-<ora>/ (circa un'ora)
 make reset VERSIONE=v2   # riporta la versione accesa allo stato iniziale e lo verifica (V1-V3): code e tabelle vuote, pod ricreati
 make run VERSIONE=V2 GUASTO=F1 CARICO=W1 RITMO=20   # un run completo (V1-V3): reset, JMeter, guasto, esportazione e analisi in data/locale/
 make giu        # cancella il cluster
