@@ -15,7 +15,7 @@ Poi due confronti con analysis/ripetibilita.py: il run 1 con il 3 (le mediane: i
 tracce, è il compito del reset) e il 4 con il 5 (il fermo). Stampa le due tabelle, da copiare nel diario.
 
 La sequenza si ferma al primo run che non vale: i run vanno uno dopo l'altro, quindi si rifà tutta, dopo aver guardato
-la cartella del run e sistemato la causa. La cartella predefinita non è data/locale: questi run non sono della campagna
+la cartella del run e sistemato la causa. La cartella predefinita è data/ripetibilita, non data/campagna: questi run non sono della campagna
 e non devono finire nel suo risultati.csv.
 
 Codici di uscita: 0 ripetibili in entrambi i confronti; 1 almeno un confronto fuori tolleranza; 2 sequenza interrotta
