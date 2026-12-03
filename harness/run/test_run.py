@@ -271,7 +271,7 @@ def test_con_il_reset_fallito_il_run_non_parte_e_meta_dice_perche(tmp_path):
 
 
 def test_con_la_cpu_alta_a_riposo_il_run_non_parte_e_non_fa_il_reset(tmp_path):
-    # #154: Teams e l'antivirus tengono il Mac al 35-40 % prima di partire; il run finirebbe scartato per la CPU
+    # #154: Teams e l'antivirus tengono il Mac al 35-40 % prima di partire: il Mac non è nelle condizioni di misura
     amb = Finto(cpu_a_riposo=(35.0, 38.0, 41.0, 36.0, 40.0, 37.0, 39.0, 38.0))
     codice, _, meta = esegui(tmp_path, amb)
     assert codice == run.CPU_ALTA_A_RIPOSO == 4
