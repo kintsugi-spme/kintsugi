@@ -28,6 +28,6 @@ Ora `run.py`, prima del reset, misura la CPU del Mac a riposo con lo stesso camp
 
 ## Problemi e limiti
 
-- **Scritto sul PC Windows** con i test e il campionatore finto; la prova sul MacBook l'ha fatta Gianmarco il 03/12 (tabella sopra), senza un run completo dopo il controllo.
+- **Scritto sul PC Windows** con i test e il campionatore finto; la prova sul MacBook l'ha fatta Gianmarco il 03/12 (tabella sopra). Nel blocco di prova della #156 (03/12, `--ambiente prova`) il controllo ha lasciato partire un run completo, con la CPU a riposo al 18,7 % mentre la compilazione dei PDF occupava un core (lo stesso caso di un processo `yes`): il run di controllo W1 su V2 è arrivato in fondo in 5 minuti e mezzo, con la CPU al massimo al 17 % durante il carico, e non è valido solo per il risparmio energetico acceso.
 - **Il controllo non vede i picchi a run avviato**: 10 s prima del reset non dicono come andrà il run, e il criterio `cpu` di fine run resta. Se il controllo fermasse spesso run che sarebbero stati validi, o il Mac pulito salisse verso la soglia, si cambia `run.cpu_riposo_massima_percentuale` con quei numeri.
 - Su Windows 4 test di `harness/run` falliscono anche su `main` (`os.killpg` e `signal.SIGKILL` non ci sono): non c'entrano con questa modifica, in CI (Linux) passano.
