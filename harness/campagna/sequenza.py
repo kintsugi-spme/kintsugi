@@ -47,9 +47,8 @@ def run_della_sequenza() -> list[RunDelPiano]:
     return run
 
 
-def esegui_sequenza(esecutore: Esecutore, confronta: Callable[[str, str], dict], parametri: dict,
-                    stampa: Callable[[str], None] = print) -> int:
-    """Lancia i cinque run e confronta; `confronta(run_id_a, run_id_b)` è analysis/ripetibilita.confronta."""
+def lancia(esecutore: Esecutore, parametri: dict, stampa: Callable[[str], None] = print) -> dict[int, str] | None:
+    """Ricrea V2 e lancia i cinque run: {n: run-id}, o None se un run non vale (la sequenza si interrompe lì)."""
     run = run_della_sequenza()
     for r in run:
         motivo = campagna.perche_non_si_lancia(r, parametri)
@@ -63,8 +62,14 @@ def esegui_sequenza(esecutore: Esecutore, confronta: Callable[[str, str], dict],
             stampa(f"sequenza interrotta al run n. {r.n} «{r.configurazione}»: {esito.run_id or 'nessuna cartella'} non vale "
                    f"({esito.stato}, codice {esito.codice}: {esito.motivo}). Si guarda la cartella, si sistema la causa "
                    "e si rifà tutta la sequenza.")
-            return 2
+            return None
         fatti[r.n] = esito.run_id
+    return fatti
+
+
+def confronta_coppie(fatti: dict[int, str], confronta: Callable[[str, str], dict],
+                     stampa: Callable[[str], None] = print) -> int:
+    """I due confronti di CONFRONTI, con le tabelle: 0 ripetibili, 1 almeno uno fuori tolleranza, 2 non confrontabili."""
     codice = 0
     for i, j, cosa in CONFRONTI:
         try:
@@ -78,6 +83,13 @@ def esegui_sequenza(esecutore: Esecutore, confronta: Callable[[str, str], dict],
         if not risultato["ripetibili"]:
             codice = max(codice, 1)
     return codice
+
+
+def esegui_sequenza(esecutore: Esecutore, confronta: Callable[[str, str], dict], parametri: dict,
+                    stampa: Callable[[str], None] = print) -> int:
+    """Lancia i cinque run e confronta; `confronta(run_id_a, run_id_b)` è analysis/ripetibilita.confronta."""
+    fatti = lancia(esecutore, parametri, stampa)
+    return 2 if fatti is None else confronta_coppie(fatti, confronta, stampa)
 
 
 def main() -> None:
