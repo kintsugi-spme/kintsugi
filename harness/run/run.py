@@ -9,8 +9,10 @@ Crea `data/locale/<run-id>/` e, nell'ordine:
 
   1. scrive `meta.json` (configurazione, hash del commit, nome e memoria del computer, memoria di Docker), poi
      misura la CPU del Mac a riposo per `run.cpu_riposo_misura_s` secondi (`riposo.csv`, #154): se la media
-     raggiunge `run.cpu_riposo_massima_percentuale` il run non parte (`stato: CPU alta a riposo`, codice 4), perché
-     finirebbe quasi certamente scartato dal criterio `cpu` di analysis/validita.py dopo tutto il suo percorso. Con
+     raggiunge `run.cpu_riposo_massima_percentuale` il run non parte (`stato: CPU alta a riposo`, codice 4): il Mac
+     non è nelle condizioni di misura (altre applicazioni aperte) e il run rischierebbe di essere scartato dal
+     criterio `cpu` di analysis/validita.py dopo tutto il suo percorso. Non ne prevede l'esito: è una scelta
+     prudente, che può fermare anche un run che sarebbe stato valido. Con
      `--senza-controllo-cpu` (solo per le prove) il controllo si salta e `meta.json` lo dice;
   2. lancia il reset (harness/reset): se fallisce il run non parte e `meta.json` dice perché (codice 2);
   3. annota swap, carico e risparmio energetico del Mac (`computer_all_inizio` in `meta.json`: con la memoria piena kind
@@ -322,7 +324,7 @@ class Run:
                          carico={"nome": p.carico, "ritmo": p.ritmo, "mu1": p.mu1}, guasto=p.guasto,
                          ripetizione=p.ripetizione, commit=self.commit, host=self.host, parametri_run=p.run,
                          ts_inizio=come_testo(inizio), stato="avviato")
-        # 1. la CPU del Mac a riposo, prima del reset: se è già alta il run finirebbe scartato dopo tutto il suo percorso
+        # 1. la CPU del Mac a riposo, prima del reset: se è già alta il Mac non è nelle condizioni di misura
         if self.controllo_cpu:
             secondi = float(p.run["cpu_riposo_misura_s"])
             riposo = giudica_cpu_a_riposo(a.cpu_a_riposo(self.cartella, secondi), secondi,
