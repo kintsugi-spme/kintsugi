@@ -4,7 +4,7 @@ repository. Da deploy/k8s:  make verifica-m4   (circa un'ora; solo sul MacBook M
     python harness/campagna/verifica_m4.py                  tutti i criteri
     python harness/campagna/verifica_m4.py --criteri 1,3    solo alcuni (1, 2 e 3 condividono la sequenza)
 
-I file vanno in data/verifica-m4-<ora>/ (non in data/locale/: non sono run della campagna), con `verifica-m4.md`, il
+I file vanno in data/verifica-m4-<ora>/ (non in data/campagna/: non sono run della campagna), con `verifica-m4.md`, il
 riassunto da copiare nel diario: per ogni criterio, che cosa si è fatto e il risultato.
 
     1  Ripetibilità (#131, D0026): la sequenza di sequenza.py su V2 sotto W1 (senza guasti, F1, senza guasti, F1, F1);
