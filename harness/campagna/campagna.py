@@ -11,9 +11,15 @@ totale è `run_totali`, quello che calcola docs/scripts/parametri.py (regola 5 d
 («F7 V2 sonde standard», «W2 V3 1 worker»). L'elenco si mescola con `random.Random(seme)`: con lo stesso seme l'ordine
 è lo stesso (capitolo «Protocollo di misura»: configurazioni e ripetizioni mescolate).
 
-**Il file della campagna**, `data/<ambiente>/campagna.json`: il seme, il piano, la `coda` (i run ancora da fare,
-nell'ordine) e tutto quello che è stato eseguito, con il run-id, il codice di uscita di run.py e se il run vale. Si
-riscrive dopo ogni run: una campagna interrotta riparte dal primo run della coda.
+**Il file della campagna**, `data/<ambiente>/campagna.json` (predefinito `data/campagna/`, non `data/locale/`: lì ci
+sono le prove fatte a mano, che finirebbero in `risultati.csv` accanto ai run della campagna): il seme, il piano, la
+`coda` (i run ancora da fare, nell'ordine) e tutto quello che è stato eseguito, con il run-id, il codice di uscita di
+run.py e se il run vale. Si riscrive dopo ogni run: una campagna interrotta riparte dal primo run della coda.
+
+**Lo stesso codice per tutta la campagna.** La campagna si crea e ogni blocco parte solo con la copia di lavoro senza
+modifiche, e un blocco solo dallo stesso commit con cui la campagna è stata creata (`commit` in `campagna.json`): ogni
+`make vX` ricostruisce l'immagine dalla copia di lavoro, e run.py, l'analisi e config/parametri.yaml si leggono da lì.
+Così un blocco lanciato da un altro branch non fa run con un altro codice.
 
 **Un blocco** (D0025) è un lancio di questo script. Ricrea la versione del run di controllo (`make vX` in
 deploy/k8s, che toglie quella accesa), fa il run di controllo (`campagna.run_di_controllo`, fuori dalla matrice,
@@ -25,8 +31,9 @@ ricrea con `make`. Ogni run lo fa harness/run/run.py, con il suo reset e i suoi 
 
     valido                      stato `completato` e `criteri_di_validita.valido`: il run esce dalla coda;
     non valido, da ripetere     criteri non rispettati, reset fallito, guasto fallito: il run torna in fondo alla
-                                coda (D0025); dopo `campagna.tentativi_massimi` tentativi dello stesso run la campagna
-                                si ferma, perché qualcosa non va nell'ambiente;
+                                coda (D0025); dopo `campagna.tentativi_massimi` tentativi di questo tipo dello stesso
+                                run la campagna si ferma, perché qualcosa non va nell'ambiente (le fermate «da
+                                esaminare» non contano: il run non è stato fatto, o non per colpa del run);
     da esaminare                CPU alta a riposo (codice 4), errore, esportazione o analisi con anomalie e criteri
                                 rispettati, meta.json che non si legge: la campagna si ferma e il run resta il primo
                                 della coda. Si guarda la cartella del run, si sistema e si rilancia.
@@ -222,6 +229,16 @@ class Campagna:
             raise ErroreCampagna(f"la matrice di config/parametri.yaml non è più quella con cui è stata creata {self.percorso}: "
                                  "una campagna cominciata non cambia piano (se serve, se ne crea una nuova con un altro file)")
 
+    def controlla_codice(self, commit: dict) -> None:
+        """Si lanciano run solo con la copia di lavoro senza modifiche e, se la campagna c'è già, dallo stesso commit."""
+        if commit.get("modificato") is not False:
+            raise ErroreCampagna("la copia di lavoro ha modifiche (git status): la campagna lancia run solo da un commit, "
+                                 "perché make ricostruisce l'immagine da qui; salva o metti da parte le modifiche e rilancia")
+        creata = (self.stato.get("commit") or {}).get("hash")
+        if self.stato and creata != commit.get("hash"):
+            raise ErroreCampagna(f"la campagna è stata creata dal commit {creata}, ora la copia di lavoro è a "
+                                 f"{commit.get('hash')}: torna a quel commit (git switch --detach {creata}) e rilancia")
+
     def salva(self) -> None:
         self.percorso.parent.mkdir(parents=True, exist_ok=True)
         provvisorio = self.percorso.with_suffix(".json.nuovo")
@@ -241,7 +258,10 @@ class Campagna:
         return [e["n"] for e in self.stato["eseguiti"] if e["valido"] and e["n"]]
 
     def tentativi(self, n: int) -> int:
-        return sum(1 for e in self.stato["eseguiti"] if e["n"] == n)
+        """I tentativi di `n` da ripetere (non validi per i criteri, reset o guasto falliti): le fermate da esaminare,
+        come la CPU alta a riposo, non contano, perché il run non è stato fatto o non è stato colpa del run."""
+        campi = Esito.__dataclass_fields__
+        return sum(1 for e in self.stato["eseguiti"] if e["n"] == n and da_ripetere(Esito(**{k: e.get(k) for k in campi})))
 
     def annota(self, r: RunDelPiano, esito: Esito, blocco: int, inizio: float) -> None:
         self.stato["eseguiti"].append({"n": r.n, "configurazione": r.configurazione, "ripetizione": r.ripetizione,
@@ -382,7 +402,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--piano", action="store_true", help="stampa l'elenco dei run e il totale, senza lanciare nulla")
     parser.add_argument("--seme", type=int, default=None, help="il seme del mescolamento (solo per una campagna nuova)")
-    parser.add_argument("--ambiente", default="locale", help="cartella di data/ (predefinita: locale)")
+    parser.add_argument("--ambiente", default="campagna", help="cartella di data/ (predefinita: campagna)")
     a = parser.parse_args()
     parametri = leggi_parametri()
     percorso = RADICE / "data" / a.ambiente / "campagna.json"
@@ -401,8 +421,10 @@ def main() -> None:
                 stampa_piano(campagna.piano, mescola(list(campagna.piano.values()), seme), parametri, seme, set())
                 print(f"\ncampagna non ancora creata ({percorso}): il primo blocco la crea con il seme dato con --seme, o uno nuovo")
             return
+        commit = modulo_run.info_commit()
+        campagna.controlla_codice(commit)
         if not campagna.stato:
-            campagna.crea(a.seme if a.seme is not None else secrets.randbelow(2**32), modulo_run.info_commit())
+            campagna.crea(a.seme if a.seme is not None else secrets.randbelow(2**32), commit)
             print(f"campagna creata in {percorso}, seme {campagna.stato['seme']}")
     except ErroreCampagna as errore:
         sys.exit(f"errore: {errore}")
