@@ -45,7 +45,7 @@ matrice:
 
 # Come si esegue la campagna (D0025, issue #126): ordine casuale con un seme salvato, a blocchi (harness/campagna/campagna.py).
 campagna:
-  blocco_ore: 3                          # un blocco non comincia run nuovi dopo queste ore: il run in corso finisce, gli altri aspettano il blocco dopo
+  blocco_ore: 2                          # un blocco non comincia run nuovi dopo queste ore: il run in corso finisce, gli altri aspettano il blocco dopo
   run_di_controllo: "W1 V2"              # all'inizio di ogni blocco, fuori dalla matrice e da run_totali (ripetizione 0)
   tentativi_massimi: 3                   # un run non valido torna in fondo alla coda; al terzo tentativo dello stesso run la campagna si ferma
 

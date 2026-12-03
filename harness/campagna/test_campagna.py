@@ -272,3 +272,33 @@ def test_a_coda_vuota_un_blocco_non_fa_nulla(tmp_path):
     c.blocco()
     lanciati = len(amb.lanciati)
     assert c.blocco() == "campagna finita: la coda è vuota" and len(amb.lanciati) == lanciati
+
+
+# --- revisione di Gianmarco (#156) ------------------------------------------------------------------------------------
+
+def test_le_fermate_da_esaminare_non_contano_come_tentativi(tmp_path):
+    # due volte «CPU alta a riposo» (si chiudono le applicazioni e si rilancia), poi un tentativo vero non valido
+    n = next(r.n for r in campagna.costruisci_piano(MATRICE) if r.configurazione == "F4 V3")
+    amb = Finto(esiti={n: [("CPU alta a riposo", None), ("CPU alta a riposo", None), ("completato con problemi", False)]})
+    c = nuova(tmp_path, esecutore=amb)
+    c.stato["coda"].remove(n)
+    c.stato["coda"].insert(0, n)
+    for _ in range(3):
+        motivo = c.blocco()
+    assert "da 3 tentativi" not in motivo and c.tentativi(n) == 1
+    assert n in c.fatti()  # rimesso in fondo alla coda dopo il tentativo vero, poi rifatto e valido
+
+
+def test_si_lancia_solo_dallo_stesso_commit_senza_modifiche(tmp_path):
+    c = campagna.Campagna(tmp_path / "campagna.json", parametri(), Finto())
+    with pytest.raises(campagna.ErroreCampagna, match="modifiche"):
+        c.controlla_codice({"hash": "aaa", "modificato": True})
+    c.controlla_codice({"hash": "aaa", "modificato": False})  # campagna nuova: va bene qualsiasi commit
+    c.crea(7, {"hash": "aaa", "modificato": False})
+    riaperta = campagna.Campagna(tmp_path / "campagna.json", parametri(), Finto())
+    riaperta.apri()
+    riaperta.controlla_codice({"hash": "aaa", "modificato": False})
+    with pytest.raises(campagna.ErroreCampagna, match="git switch --detach aaa"):
+        riaperta.controlla_codice({"hash": "bbb", "modificato": False})
+    with pytest.raises(campagna.ErroreCampagna, match="modifiche"):
+        riaperta.controlla_codice({"hash": "aaa", "modificato": None})  # git non risponde: non si sa

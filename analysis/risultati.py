@@ -1,7 +1,7 @@
 """Una riga per run in `risultati.csv` (issue #126): quello che serve all'analisi della campagna (fase F7).
 
-    python analysis/risultati.py data/locale                 scrive data/locale/risultati.csv
-    python analysis/risultati.py data/locale --uscita x.csv
+    python analysis/risultati.py data/campagna               scrive data/campagna/risultati.csv
+    python analysis/risultati.py data/campagna --uscita x.csv
 
 Guarda le cartelle dei run (quelle con un `meta.json` di harness/run/run.py: versione, carico e ripetizione; le
 scalate e gli svuotamenti delle misure di capacità no) e per ognuna scrive:
