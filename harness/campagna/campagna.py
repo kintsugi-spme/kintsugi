@@ -41,7 +41,7 @@ ricrea con `make`. Ogni run lo fa harness/run/run.py, con il suo reset e i suoi 
 Un run di controllo non valido ferma il blocco: l'ambiente non è quello degli altri blocchi. A fine blocco si
 aggiorna `data/<ambiente>/risultati.csv` con analysis/risultati.py.
 
-Per ora run.py fa V1, V2 e V3 (V4 e V5 arrivano con le #129 e #130) e non ha le varianti (sonde standard, worker
+Per ora run.py fa V1, V2, V3, V4a e V4s (V5 arriva con la #130) e non ha le varianti (sonde standard, worker
 fissi): `--piano` dice quali run non si possono ancora lanciare, e un blocco si ferma prima di uno di questi.
 """
 
@@ -142,7 +142,8 @@ def ritmo_e_mu1(r: RunDelPiano, parametri: dict) -> tuple[float | None, float | 
 
 def piano_di_run(r: RunDelPiano, parametri: dict) -> "modulo_run.Piano":
     ritmo, mu1 = ritmo_e_mu1(r, parametri)
-    return modulo_run.Piano(r.versione, r.carico, r.guasto, r.ripetizione, ritmo, mu1, parametri["run"],
+    # Maiuscole come le scrive --versione di run.py (V4A): la cartella del run si cerca con piano.id.
+    return modulo_run.Piano(r.versione.upper(), r.carico, r.guasto, r.ripetizione, ritmo, mu1, parametri["run"],
                             float(parametri["tempi"]["soglia_secondo_disponibile_percentuale"]),
                             float(parametri["tempi"]["timeout_client_s"]))
 

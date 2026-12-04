@@ -3,6 +3,7 @@
     python harness/run/run.py --versione V2 --guasto F1 --carico W1 --ritmo 20 --ripetizione 1
     python harness/run/run.py --versione V2 --carico W1 --ritmo 20                   senza guasto
     python harness/run/run.py --versione V3 --carico W2 --mu1 17.7                     W2 (picco), senza guasto
+    python harness/run/run.py --versione V4a --guasto F4 --carico W1 --ritmo 27 --ripetizione 1   failover di V4
     Da deploy/k8s:  make run VERSIONE=V2 GUASTO=F1 CARICO=W1 RITMO=20
 
 Crea `data/locale/<run-id>/` e, nell'ordine:
@@ -23,7 +24,7 @@ Crea `data/locale/<run-id>/` e, nell'ordine:
      Se lo script del guasto non scrive `guasto.json` (il segnale non è partito) il run si ferma subito con
      `stato: guasto fallito` (codice di uscita 3): senza guasto non c'è nulla da misurare. Se invece `guasto.json`
      c'è (il guasto è avvenuto) ma lo script esce con un codice diverso da 0, per esempio perché il container non è
-     ripartito entro l'attesa (back-off di Kubernetes) o il pod è stato ricreato (V4), la misura è valida: il run
+     ripartito entro l'attesa (back-off di Kubernetes) o in V4 il failover non è finito entro l'attesa, la misura è valida: il run
      continua e l'avviso va in `meta.json` (`avvisi`). Se il run si interrompe con un errore, lo script del guasto
      ancora in attesa del suo istante si ferma: non deve mandare il segnale a run finito;
   5. osserva fino al ripristino più `run.osservazione_dopo_ripristino_min`, con il tetto `run.tetto_min`
@@ -49,7 +50,7 @@ Crea `data/locale/<run-id>/` e, nell'ordine:
 
 
 Il Mac non deve andare in stop durante il run (limite del 10/11): lo script si fa tenere sveglio con `caffeinate -i`
-se c'è. Vale per V1, V2 e V3 (il reset di V4 e V5 arriva con le #129 e #130). Il ritmo di W1 e W3 e la capacità μ1
+se c'è. Vale per V1, V2, V3, V4a e V4s (il reset di V5 arriva con la #130). Il ritmo di W1 e W3 e la capacità μ1
 per W2 non hanno un valore predefinito: vengono dalle misure delle #127 e #128.
 """
 
@@ -93,9 +94,9 @@ CPU_ALTA_A_RIPOSO = 4  # il codice di uscita quando il run non parte per la CPU 
 # guasto -> (script in harness/faults, versioni in cui ha senso)
 GUASTI = {
     "F1": ("arresto", {"V1", "V2", "V3"}), "F2": ("arresto", {"V3"}), "F3": ("arresto", {"V3"}),
-    "F4": ("arresto", {"V1", "V2", "V3"}), "F5": ("latenza", {"V2", "V3"}), "F7": ("arresto", {"V2"}),
+    "F4": ("arresto", {"V1", "V2", "V3", "V4A", "V4S"}), "F5": ("latenza", {"V2", "V3"}), "F7": ("arresto", {"V2"}),
 }
-VERSIONI = ("V1", "V2", "V3")
+VERSIONI = ("V1", "V2", "V3", "V4A", "V4S")  # maiuscole come le scrive --versione
 
 Richiesta = tuple[float, bool, float]  # come in analysis/fermo.py
 
@@ -128,7 +129,7 @@ class Piano:
 
 def controlla_piano(piano: Piano) -> None:
     if piano.versione not in VERSIONI:
-        raise ErroreRun(f"versione {piano.versione}: per ora V1, V2 e V3 (il reset di V4 e V5 arriva con le #129 e #130)")
+        raise ErroreRun(f"versione {piano.versione}: per ora V1, V2, V3, V4a e V4s (il reset di V5 arriva con la #130)")
     if piano.guasto is not None:
         if piano.guasto not in GUASTI:
             raise ErroreRun(f"guasto {piano.guasto}: scegli tra {', '.join(sorted(GUASTI))}")
@@ -420,7 +421,7 @@ class Run:
             if guasto is not None and codice_guasto is None and not guasto.vivo():
                 # Lo script del guasto è finito. Senza guasto.json il segnale non è partito: non c'è nulla da misurare.
                 # Con guasto.json il guasto è avvenuto, anche se lo script è uscito male (il container non è ripartito
-                # entro l'attesa, o in V4 il pod è stato ricreato): la misura è valida e il run continua.
+                # entro l'attesa, o in V4 il failover non è finito): la misura è valida e il run continua.
                 codice_guasto = guasto.attendi()
                 t_guasto = t_guasto if t_guasto is not None else a.ts_guasto(self.cartella)
                 if t_guasto is None:

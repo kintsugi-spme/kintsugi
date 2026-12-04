@@ -140,12 +140,20 @@ def test_ritmo_e_argomenti_di_run_py_vengono_dai_parametri():
     assert campagna.argomenti_di_run(w2, p, "locale")[-2:] == ["--mu1", "17.7"]
 
 
+def test_la_versione_passa_a_run_py_in_maiuscolo_come_nel_nome_della_cartella():
+    # run.py mette in maiuscolo --versione (V4A) e la cartella del run finisce con piano.id: con «V4a» la campagna
+    # non troverebbe la cartella del run appena fatto.
+    r = campagna.RunDelPiano(1, "g", "F4 V4a", 1, *campagna.leggi_configurazione("F4 V4a"))
+    assert campagna.piano_di_run(r, parametri()).id == "V4A-F4-W1-r1"
+
+
 def test_quello_che_run_py_non_fa_ancora_si_dice_con_il_motivo():
     p = parametri()
     def motivo(testo):
         return campagna.perche_non_si_lancia(campagna.RunDelPiano(1, "g", testo, 1, *campagna.leggi_configurazione(testo)), p)
     assert motivo("F1 V2") is None and motivo("W2 V3 3 worker") is None and motivo("F7 V2 sonde veloci") is None
-    assert "V4a" in motivo("F4 V4a") and "#129" in motivo("F4 V4a")
+    assert motivo("F4 V4a") is None and motivo("F4 V4s") is None and motivo("W1 V4a") is None  # #129
+    assert "V5" in motivo("W2 V5") and "#130" in motivo("W2 V5")
     assert "1 worker" in motivo("W2 V3 1 worker")
     assert "sonde standard" in motivo("F7 V2 sonde standard")
 
@@ -237,11 +245,11 @@ def test_un_run_di_controllo_non_valido_ferma_il_blocco_prima_della_matrice(tmp_
 
 
 def test_un_blocco_si_ferma_prima_di_un_run_che_run_py_non_sa_ancora_fare(tmp_path):
-    matrice = [{"gruppo": "V4", "ripetizioni": 2, "configurazioni": ["F4 V4a"]}]
+    matrice = [{"gruppo": "V5", "ripetizioni": 2, "configurazioni": ["W2 V5"]}]
     amb = Finto()
     c = nuova(tmp_path, p=parametri(matrice=matrice), esecutore=amb)
     motivo = c.blocco()
-    assert "non si può ancora lanciare" in motivo and "#129" in motivo
+    assert "non si può ancora lanciare" in motivo and "#130" in motivo
     assert amb.lanciati == [(0, "W1 V2", 0)]  # solo il controllo
 
 
