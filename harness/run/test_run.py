@@ -378,20 +378,22 @@ def test_meta_ha_commit_computer_configurazione_e_parametri(tmp_path):
 
 
 @pytest.mark.parametrize("p, motivo", [
-    (piano(guasto="F6"), "F6 non c'è"),
+    (piano(guasto="F6"), "guasto F6: scegli tra"),
     (piano(guasto="F2", versione="V2"), "non si fa su V2"),
     (piano(guasto="F7", versione="V3"), "non si fa su V3"),
-    (piano(versione="V4A"), "V1, V2 e V3"),
+    (piano(versione="V5"), "#130"),
+    (piano("F1", versione="V4A"), "non si fa su V4A"),
     (run.Piano("V2", "W1", "F1", 1, None, None, RUN, 99, 2.0), "vuole --ritmo"),
     (run.Piano("V3", "W2", None, 1, None, None, RUN, 99, 2.0), "vuole --mu1"),
 ])
 def test_un_piano_che_non_ha_senso_e_rifiutato(p, motivo):
-    with pytest.raises(run.ErroreRun):
+    with pytest.raises(run.ErroreRun, match=motivo):
         run.controlla_piano(p)
 
 
 def test_piani_validi():
-    for p in (piano(), piano("F4", versione="V3"), piano("F2", versione="V3"), piano("F5"), piano("F7"), piano(None, "W2", "V3")):
+    for p in (piano(), piano("F4", versione="V3"), piano("F2", versione="V3"), piano("F5"), piano("F7"), piano(None, "W2", "V3"),
+              piano("F4", versione="V4A"), piano("F4", versione="V4S"), piano(None, versione="V4S")):
         run.controlla_piano(p)
 
 
@@ -521,7 +523,7 @@ def test_se_lo_script_del_guasto_esce_male_il_run_non_e_completato(tmp_path):
 
 def test_uno_script_che_esce_male_dopo_il_guasto_non_butta_via_la_misura(tmp_path):
     # il kill è avvenuto (guasto.json ha l'istante) ma il container non è ripartito nello stesso pod, per esempio
-    # in back-off, o in V4 dove il pod è ricreato: arresto.py esce con 1 e la misura è valida
+    # in back-off, o in V4 il failover non è finito entro l'attesa: arresto.py esce con 1 e la misura è valida
     amb = Finto(codice_guasto=1, json_subito=True)
     codice, _, meta = esegui(tmp_path, amb)
     assert codice == 0 and meta["stato"] == "completato"

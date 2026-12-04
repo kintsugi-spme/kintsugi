@@ -42,7 +42,8 @@ class ClusterFinto:
         return DATI if self.versione.attesi()[deployment][1] == "dati" else self.calcolo_su
 
     def pod(self, deployment: str, i: int) -> dict:
-        return {"metadata": {"name": f"{deployment}-g{self.generazione[deployment]}-{i}", "labels": {"app": deployment}},
+        nome = f"{deployment}-g{self.generazione[deployment]}-{i}"
+        return {"metadata": {"name": nome, "uid": nome, "labels": {"app": deployment}},
                 "spec": {"nodeName": self.nodo(deployment)},
                 "status": {"containerStatuses": [{"restartCount": 0}], "conditions": [{"type": "Ready", "status": "True"}]}}
 
@@ -156,8 +157,8 @@ def test_ingresso_che_non_risponde_da_errore(monkeypatch):
         esegui(ClusterFinto(V1), ingresso="http://prova", risponde=lambda url: False)
 
 
-def pod(nome, app="api", nodo=CALCOLO, riavvii=0, pronto=True, chiusura=False):
-    p = {"metadata": {"name": nome, "labels": {"app": app}}, "spec": {"nodeName": nodo},
+def pod(nome, app="api", nodo=CALCOLO, riavvii=0, pronto=True, chiusura=False, uid=None):
+    p = {"metadata": {"name": nome, "uid": uid or nome, "labels": {"app": app}}, "spec": {"nodeName": nodo},
          "status": {"containerStatuses": [{"restartCount": riavvii}],
                     "conditions": [{"type": "Ready", "status": "True" if pronto else "False"}]}}
     if chiusura:
@@ -212,5 +213,130 @@ def test_versioni_attese_dai_parametri():
     assert reset.versione_attesa("v1", parametri) == reset.Versione("v1", 1, 0)
     assert reset.versione_attesa("v2", parametri) == reset.Versione("v2", 3, 0)
     assert reset.versione_attesa("v3", parametri) == reset.Versione("v3", 3, 3)
-    with pytest.raises(reset.ErroreReset, match="V4 e V5"):
-        reset.versione_attesa("v4a", parametri)
+    assert reset.versione_attesa("v4a", parametri) == reset.Versione("v4a", 3, 0, "asincrona", 2)
+    assert reset.versione_attesa("v4s", parametri) == reset.Versione("v4s", 3, 0, "sincrona", 2)
+    with pytest.raises(reset.ErroreReset, match="V5"):
+        reset.versione_attesa("v5", parametri)
+
+
+# --- V4: il database è il cluster `db` di CloudNativePG (#129) ---
+
+V4A = reset.Versione("v4a", 3, 0, "asincrona", 2)
+V4S = reset.Versione("v4s", 3, 0, "sincrona", 2)
+
+
+class ClusterV4Finto(ClusterFinto):
+    """Come ClusterFinto, con il cluster di PostgreSQL al posto del Deployment `db`. Si parte da com'è dopo il guasto
+    F4: il vecchio standby `db-2` è il primario, su `calcolo`; il vecchio primario `db-1` è rientrato come standby."""
+
+    def __init__(self, versione, primario_su=DATI, replica="streaming|async", fase=reset.SANO):
+        super().__init__(versione)
+        del self.copie["db"], self.generazione["db"]  # non è un Deployment
+        self.istanze = [("db-1", "uid-vecchio-1", "replica", DATI), ("db-2", "uid-vecchio-2", "primary", CALCOLO)]
+        self.primario_dopo = "db-2"
+        self.primario_su = primario_su
+        self.replica = replica
+        self.fase = fase
+        self.creata = None
+
+    def __call__(self, args: list[str]) -> str:
+        if args[:2] == ["get", "pods"] and args[3] == reset.SELETTORE_ISTANZE:
+            self.registro.append(" ".join(args))
+            return json.dumps({"items": [
+                {"metadata": {"name": n, "uid": u, "labels": {"cnpg.io/cluster": "db", "cnpg.io/podRole": "instance",
+                                                               reset.RUOLO_ISTANZA: r}},
+                 "spec": {"nodeName": nodo},
+                 "status": {"containerStatuses": [{"restartCount": 0}], "conditions": [{"type": "Ready", "status": "True"}]}}
+                for n, u, r, nodo in self.istanze]})
+        if args[:3] == ["get", "cluster", "db"]:
+            self.registro.append(" ".join(args))
+            primario = next(n for n, _, r, _ in self.istanze if r == "primary")
+            return json.dumps({"apiVersion": "postgresql.cnpg.io/v1", "kind": "Cluster",
+                               "metadata": {"name": "db", "namespace": "default", "uid": "uid-cluster",
+                                            "resourceVersion": "4242", "creationTimestamp": "2026-12-04T01:00:00Z",
+                                            "labels": {"kintsugi/versione": self.versione.nome}},
+                               "spec": {"instances": 2, "imageName": "postgresql:18"},
+                               "status": {"currentPrimary": primario, "targetPrimary": primario, "phase": self.fase}})
+        if args[:3] == ["delete", "cluster", "db"]:
+            self.registro.append(" ".join(args))
+            self.istanze = []
+            return ""
+        if args[:2] == ["create", "-f"]:
+            self.registro.append(" ".join(args))
+            with open(args[2], encoding="utf-8") as f:
+                self.creata = json.load(f)
+            altro = CALCOLO if self.primario_su == DATI else DATI
+            self.istanze = [("db-1", "uid-nuovo-1", "primary", self.primario_su), ("db-2", "uid-nuovo-2", "replica", altro)]
+            self.righe = {t: 0 for t in self.righe}  # initdb: database nuovo
+            return ""
+        if args[0] == "exec" and "select state, sync_state from pg_stat_replication" in args:
+            self.registro.append(" ".join(args))
+            return self.replica + "\n"
+        return super().__call__(args)
+
+
+def test_v4_ricrea_il_cluster_e_rimette_il_primario_su_dati():
+    c = ClusterV4Finto(V4A)
+    risultato = esegui(c)
+    assert risultato["problemi"] == []
+    spegni = c.indice("scale --replicas=0 deployment/api")
+    cancella = c.indice("delete cluster db")
+    crea = c.indice("create -f")
+    pronto = c.indice("wait --for=condition=Ready cluster/db")
+    toxiproxy = c.indice("rollout restart deployment/toxiproxy")
+    accendi = c.indice("scale --replicas=3 deployment/api")
+    assert spegni < cancella < crea < pronto < toxiproxy < accendi
+    assert "--cascade=foreground" in c.registro[cancella]  # aspetta che pod e dischi spariscano
+    assert not any("deployment/db" in comando or "deploy/db" in comando for comando in c.registro)
+    # psql gira nel pod del primario di quel momento
+    assert any(comando.startswith("exec db-1 -c postgres -- psql -d kintsugi") for comando in c.registro[crea:])
+
+
+def test_v4_la_definizione_ricreata_e_quella_accesa_senza_lo_stato():
+    c = ClusterV4Finto(V4S, replica="streaming|quorum")
+    esegui(c)
+    assert c.creata == {"apiVersion": "postgresql.cnpg.io/v1", "kind": "Cluster",
+                        "metadata": {"name": "db", "namespace": "default", "labels": {"kintsugi/versione": "v4s"}},
+                        "spec": {"instances": 2, "imageName": "postgresql:18"}}
+
+
+def test_v4_primario_sul_nodo_sbagliato_e_segnalato():
+    problemi = esegui(ClusterV4Finto(V4A, primario_su=CALCOLO))["problemi"]
+    assert f"db-1 è il primario e sta sul nodo {CALCOLO} (ruolo calcolo), D0006 lo vuole su dati" in problemi
+    assert f"db-2 è lo standby e sta sul nodo {DATI} (ruolo dati), D0006 lo vuole su calcolo" in problemi
+
+
+@pytest.mark.parametrize("versione, righe, problema", [
+    (V4S, "streaming|async", "la replica è async, in V4S deve essere sincrona"),
+    (V4A, "streaming|quorum", "la replica è quorum, in V4A deve essere asincrona"),
+    (V4A, "", "il primario ha 0 standby collegati, ne servono 1"),
+    (V4S, "catchup|quorum", "uno standby è nello stato catchup, ne serve streaming"),
+])
+def test_v4_replica_sbagliata_e_segnalata(versione, righe, problema):
+    assert esegui(ClusterV4Finto(versione, replica=righe))["problemi"] == [problema]
+
+
+def test_v4_cluster_non_sano_e_segnalato():
+    problemi = esegui(ClusterV4Finto(V4A, fase="Waiting for the instances to become active"))["problemi"]
+    assert problemi == ["il cluster db è nella fase «Waiting for the instances to become active», "
+                        f"ne serve «{reset.SANO}»"]
+
+
+def istanza(nome, ruolo, nodo, uid=None):
+    p = pod(nome, nodo=nodo, uid=uid)
+    p["metadata"]["labels"] = {"cnpg.io/podRole": "instance", reset.RUOLO_ISTANZA: ruolo}
+    return p
+
+
+def test_v4_istanza_ricreata_con_lo_stesso_nome_e_nuova():
+    sani_v4 = [istanza("db-1", "primary", DATI, "nuovo-1"), istanza("db-2", "replica", CALCOLO, "nuovo-2"),
+               pod("toxiproxy-1", "toxiproxy", DATI), *(pod(f"api-{i}") for i in range(3))]
+    assert controlla(sani_v4, V4A, prima={"vecchio-1", "vecchio-2"}) == []
+    assert controlla(sani_v4, V4A, prima={"nuovo-1"}) == ["db-1 è un pod di prima del reset: non è stato ricreato"]
+
+
+def test_v4_istanza_senza_ruolo_e_segnalata():
+    pods = [istanza("db-1", "primary", DATI), istanza("db-2", None, CALCOLO), pod("toxiproxy-1", "toxiproxy", DATI),
+            *(pod(f"api-{i}") for i in range(3))]
+    pods[1]["metadata"]["labels"].pop(reset.RUOLO_ISTANZA)
+    assert controlla(pods, V4A) == ["db-2: l'operatore non gli ha ancora dato un ruolo (primario o standby)"]

@@ -172,14 +172,15 @@ verifica:
 	PYTHON=$(PYTHON) ./verifica-m3.sh
 
 # Reset prima di un run (harness/reset/reset.py, issue #121): la versione resta accesa, ma torna allo stato iniziale
-# (tabelle e code vuote, pod ricreati, nessun ritardo di Toxiproxy) e lo verifica. Per ora V1, V2 e V3. Serve PyYAML.
+# (tabelle e code vuote, pod ricreati, nessun ritardo di Toxiproxy) e lo verifica. Per ora V1, V2, V3, V4a e V4s
+# (in V4 il cluster del database si ricrea: circa 40 s). Serve PyYAML.
 #   make reset VERSIONE=v2
 reset:
-	@test -n "$(VERSIONE)" || { echo "errore: dì quale versione è accesa, per esempio  make reset VERSIONE=v2  (v1, v2 o v3)"; exit 1; }
+	@test -n "$(VERSIONE)" || { echo "errore: dì quale versione è accesa, per esempio  make reset VERSIONE=v2  (v1, v2, v3, v4a o v4s)"; exit 1; }
 	$(PYTHON) ../../harness/reset/reset.py --versione $(VERSIONE)
 
 # Un run completo (harness/run/run.py, issue #122): reset, carico con JMeter, guasto al minuto 2, osservazione fino al
-# ripristino più 2 minuti (in V3 anche finché un ordine aspetta in coda), esportazione e analisi. La versione deve essere già accesa (make v1, v2 o v3).
+# ripristino più 2 minuti (in V3 anche finché un ordine aspetta in coda), esportazione e analisi. La versione deve essere già accesa (make v1, v2, v3, v4a o v4s).
 #   make run VERSIONE=V2 GUASTO=F1 CARICO=W1 RITMO=20        GUASTO vuoto: senza guasto; CARICO=W2 vuole MU1=17.7 (la capacità di un worker, D0023)
 #   Ripetizione e altre opzioni:  make run ... RIPETIZIONE=2
 run:
