@@ -1,6 +1,6 @@
 # 2026-12-04 — V5 sotto W2: scalatura dei worker, reset e costo; V3 con 1 e 10 worker
 
-**Chi:** Gianmarco · **Fase:** F4 · **Durata:** 2 h · **Issue:** #130 · **PR:** #
+**Chi:** Gianmarco · **Fase:** F4 · **Durata:** 2 h · **Issue:** #130 · **PR:** #162
 
 ## Cosa e perché
 
