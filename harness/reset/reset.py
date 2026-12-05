@@ -1,7 +1,8 @@
-"""Reset prima di ogni run (issue #121): riporta V1, V2, V3, V4a o V4s allo stato iniziale e lo verifica.
+"""Reset prima di ogni run (issue #121): riporta V1, V2, V3, V4a, V4s o V5 allo stato iniziale e lo verifica.
 
     python harness/reset/reset.py --versione v2
     python harness/reset/reset.py --versione v3 --cartella data/locale/<run-id>
+    python harness/reset/reset.py --versione v3 --worker 10       V3 con 10 worker fissi (variante della campagna)
 
 Dalla cartella deploy/k8s:  make reset VERSIONE=v2
 
@@ -29,9 +30,24 @@ Il database nuovo è vuoto. Uno switchover rimetterebbe il primario su `dati`, m
 del guasto e i dati del run. I controlli in più: il primario su `dati` e lo standby su `calcolo`, la replica
 attiva (asincrona in V4a, sincrona in V4s) e il cluster «sano» per l'operatore.
 
+In V5 (#130) i worker li comanda KEDA (D0015). Lo ScaledObject `worker` crea un autoscaler di Kubernetes
+(`keda-hpa-worker`), che porta i worker da `versioni.worker_v5_min` a `worker_v5_max` secondo la coda e, dopo un
+picco, li tiene accesi per `keda.attesa_prima_di_togliere_s`. Il passo 1 spegne i worker, ma con lo ScaledObject
+acceso KEDA li riporta al minimo entro `keda.controllo_keda_da_0_a_1_s`, cioè nel mezzo della pulizia (provato il
+04/12: un worker di nuovo acceso 19 s dopo lo spegnimento). Per questo, prima del passo 1, lo ScaledObject si
+toglie (KEDA cancella da solo il suo autoscaler) e si tiene la sua definizione accesa. Al passo 5 i worker si
+accendono al minimo, anche se dopo un picco erano ancora accesi, e lo ScaledObject si ricrea. Si ricrea anche se
+un passo nel mezzo fallisce, così la versione non resta senza autoscaler. I controlli in più: lo ScaledObject
+pronto e non in pausa, minimo e massimo dei worker come in config/parametri.yaml, l'autoscaler presente con gli
+stessi limiti.
+
+In V3 i worker sono `versioni.worker_v3`. La campagna ha anche V3 con 1 e con 10 worker fissi sotto W2, i due
+riferimenti di V5 (D0025, #130): con `--worker N` il passo 5 accende N worker e il controllo ne vuole N. Il deploy
+resta quello di `make v3`; un reset senza `--worker` li riporta a `worker_v3`.
+
 Esce con codice 0 solo se tutti i controlli passano. La durata si stampa e, con --cartella, si scrive in
 `reset.json` accanto agli altri file del run. Tutti i comandi usano il contesto `kind-kintsugi`: non toccano altri
-cluster. Il reset di V5 arriva con la issue #130.
+cluster.
 """
 
 import argparse
@@ -51,6 +67,8 @@ SELETTORE_ISTANZE = "cnpg.io/cluster=db,cnpg.io/podRole=instance"  # i pod di Po
 RUOLO_ISTANZA = "cnpg.io/instanceRole"  # `primary` o `replica`
 NODO_DEL_RUOLO = {"primary": "dati", "replica": "calcolo"}  # D0006
 SANO = "Cluster in healthy state"  # la fase del cluster quando tutte le istanze sono pronte
+SCALEDOBJECT = "worker"  # V5: lo ScaledObject di KEDA sui worker (deploy/k8s/overlays/v5)
+AUTOSCALER = "keda-hpa-worker"  # l'autoscaler di Kubernetes che KEDA crea per lo ScaledObject
 CODE = ("ordini", "ordini.falliti")
 ATTESA_S = 180  # per ogni passo; il database e il broker, a freddo, possono scaricare un'immagine
 ATTESA_CLUSTER_S = 600  # il cluster di PostgreSQL di V4: initdb, primario, poi la copia dello standby (come il Makefile)
@@ -64,9 +82,10 @@ class ErroreReset(RuntimeError):
 class Versione:
     nome: str
     api: int  # copie dell'API
-    worker: int  # worker (0: la versione non ha la coda)
+    worker: int  # worker (0: la versione non ha la coda); in V5 il minimo di KEDA, quelli accesi dopo il reset
     replica: str = ""  # V4: "asincrona" (V4a) o "sincrona" (V4s); vuota se il database è un Deployment
     istanze: int = 0  # V4: le istanze del cluster di PostgreSQL (primario e standby)
+    worker_max: int = 0  # V5: il massimo di KEDA; 0 se i worker sono fissi (nessuno ScaledObject)
 
     @property
     def dati(self) -> list[str]:
@@ -88,19 +107,31 @@ class Versione:
         return attesi
 
 
-def versione_attesa(nome: str, parametri: dict) -> Versione:
-    """Come deve essere la versione dopo il reset, da config/parametri.yaml."""
+def versione_attesa(nome: str, parametri: dict, worker: int | None = None) -> Versione:
+    """Come deve essere la versione dopo il reset, da config/parametri.yaml. `worker` vale solo per V3: le varianti
+    con un numero di worker fisso diverso da `versioni.worker_v3` (D0025: V3 con 1 e 10 worker sotto W2)."""
+    if worker is not None:
+        if nome != "v3":
+            raise ErroreReset(f"--worker vale solo per v3 (worker fissi), non per {nome}")
+        massimo = parametri["versioni"]["worker_v5_max"]
+        if not 1 <= worker <= massimo:
+            # Con 10 worker, Prometheus e il resto la memoria di Docker è già al limite (#130).
+            raise ErroreReset(f"--worker {worker}: da 1 a {massimo} (versioni.worker_v5_max)")
     copie = parametri["versioni"]["copie_api"]
     if nome == "v1":
         return Versione("v1", 1, 0)
     if nome == "v2":
         return Versione("v2", copie, 0)
     if nome == "v3":
-        return Versione("v3", copie, parametri["versioni"]["worker_v3"])
+        return Versione("v3", copie, worker or parametri["versioni"]["worker_v3"])
     if nome in ("v4a", "v4s"):
         # Le copie dell'API come in V2; primario e standby (D0014, deploy/k8s/overlays/v4a/db.yaml: `instances: 2`).
         return Versione(nome, copie, 0, "asincrona" if nome == "v4a" else "sincrona", 2)
-    raise ErroreReset(f"versione {nome}: il reset di V5 arriva con la issue #130")
+    if nome == "v5":
+        # V3 con i worker comandati da KEDA (D0015): dopo il reset ne resta acceso il minimo.
+        return Versione("v5", copie, parametri["versioni"]["worker_v5_min"],
+                        worker_max=parametri["versioni"]["worker_v5_max"])
+    raise ErroreReset(f"versione {nome}: scegli tra v1, v2, v3, v4a, v4s e v5")
 
 
 def pronto(pod: dict) -> bool:
@@ -179,14 +210,15 @@ def toxic_presenti(proxy: dict) -> list[str]:
     return [t["name"] for t in proxy.get("toxics", [])]
 
 
-def definizione_del_cluster(cluster: dict) -> dict:
-    """Il cluster di PostgreSQL acceso (`kubectl get cluster db -o json`) ridotto alla sua definizione, da ricreare:
-    senza stato, uid, versione e date, che appartengono all'oggetto vecchio e farebbero rifiutare la creazione."""
-    m = cluster["metadata"]
+def definizione_da_ricreare(oggetto: dict) -> dict:
+    """Un oggetto acceso (`kubectl get … -o json`: il cluster di PostgreSQL di V4, lo ScaledObject di V5) ridotto
+    alla sua definizione, da ricreare: senza stato, uid, versione e date, che appartengono all'oggetto vecchio e
+    farebbero rifiutare la creazione, e senza annotazioni (una pausa di KEDA, per esempio, non resta)."""
+    m = oggetto["metadata"]
     metadati = {"name": m["name"], "labels": m.get("labels", {})}
     if m.get("namespace"):
         metadati["namespace"] = m["namespace"]
-    return {"apiVersion": cluster["apiVersion"], "kind": cluster["kind"], "metadata": metadati, "spec": cluster["spec"]}
+    return {"apiVersion": oggetto["apiVersion"], "kind": oggetto["kind"], "metadata": metadati, "spec": oggetto["spec"]}
 
 
 def controlla_replica(righe: str, versione: Versione) -> list[str]:
@@ -203,6 +235,33 @@ def controlla_replica(righe: str, versione: Versione) -> list[str]:
             problemi.append(f"uno standby è nello stato {stato}, ne serve streaming")
         if tipo not in tipi:
             problemi.append(f"la replica è {tipo}, in {versione.nome.upper()} deve essere {versione.replica}")
+    return problemi
+
+
+def condizioni(oggetto: dict) -> dict[str, str]:
+    """Le condizioni di un oggetto di Kubernetes: tipo -> stato («True», «False», «Unknown»)."""
+    return {c["type"]: c["status"] for c in oggetto.get("status", {}).get("conditions", [])}
+
+
+def controlla_autoscaler(scaledobject: dict, autoscaler: dict | None, versione: Versione) -> list[str]:
+    """V5: lo ScaledObject di KEDA (`get scaledobject worker -o json`) e l'autoscaler che ha creato (None se non c'è)
+    devono comandare i worker tra il minimo e il massimo di config/parametri.yaml."""
+    problemi = []
+    stato = condizioni(scaledobject)
+    if stato.get("Ready") != "True":
+        problemi.append(f"lo ScaledObject {SCALEDOBJECT} non è pronto (Ready: {stato.get('Ready')})")
+    if stato.get("Paused") == "True":
+        problemi.append(f"lo ScaledObject {SCALEDOBJECT} è in pausa: KEDA non muove i worker")
+    spec = scaledobject.get("spec", {})
+    limiti = (spec.get("minReplicaCount"), spec.get("maxReplicaCount"))
+    if limiti != (versione.worker, versione.worker_max):
+        problemi.append(f"lo ScaledObject {SCALEDOBJECT} va da {limiti[0]} a {limiti[1]} worker, config/parametri.yaml "
+                        f"da {versione.worker} a {versione.worker_max}: rifai `make v5`")
+    if autoscaler is None:
+        problemi.append(f"l'autoscaler {AUTOSCALER} non c'è: KEDA non comanda i worker")
+    elif (autoscaler["spec"].get("minReplicas"), autoscaler["spec"].get("maxReplicas")) != (versione.worker, versione.worker_max):
+        problemi.append(f"l'autoscaler {AUTOSCALER} va da {autoscaler['spec'].get('minReplicas')} a "
+                        f"{autoscaler['spec'].get('maxReplicas')} worker, ne servono da {versione.worker} a {versione.worker_max}")
     return problemi
 
 
@@ -244,13 +303,55 @@ class Reset:
 
     def ricrea_cluster_db(self) -> None:
         """V4: cancella il cluster di PostgreSQL con pod e dischi e lo ricrea dalla stessa definizione."""
-        definizione = definizione_del_cluster(self.cluster())
+        definizione = definizione_da_ricreare(self.cluster())
         self.k(["delete", "cluster", "db", "--cascade=foreground", "--wait", f"--timeout={ATTESA_S}s"])
+        self.crea(definizione)
+        self.k(["wait", "--for=condition=Ready", "cluster/db", f"--timeout={ATTESA_CLUSTER_S}s"])
+
+    def crea(self, definizione: dict) -> None:
         with tempfile.NamedTemporaryFile("w", suffix=".json", encoding="utf-8") as f:
             json.dump(definizione, f)
             f.flush()
             self.k(["create", "-f", f.name])
-        self.k(["wait", "--for=condition=Ready", "cluster/db", f"--timeout={ATTESA_CLUSTER_S}s"])
+
+    def scaledobject(self) -> dict | None:
+        """V5: lo ScaledObject dei worker, o None se non c'è."""
+        trovati = [s for s in json.loads(self.k(["get", "scaledobject", "-o", "json"]))["items"]
+                   if s["metadata"]["name"] == SCALEDOBJECT]
+        return trovati[0] if trovati else None
+
+    def autoscaler(self) -> dict | None:
+        """V5: l'autoscaler che KEDA ha creato per lo ScaledObject, o None se non c'è."""
+        trovati = [h for h in json.loads(self.k(["get", "hpa", "-o", "json"]))["items"] if h["metadata"]["name"] == AUTOSCALER]
+        return trovati[0] if trovati else None
+
+    def togli_autoscaler(self) -> dict:
+        """V5: toglie lo ScaledObject, aspetta che KEDA cancelli il suo autoscaler e dà la definizione per ricrearlo."""
+        scaledobject = self.scaledobject()
+        if scaledobject is None:
+            raise ErroreReset(f"lo ScaledObject {SCALEDOBJECT} non c'è: V5 non è accesa per intero, rifai `make v5`")
+        definizione = definizione_da_ricreare(scaledobject)
+        self.k(["delete", "scaledobject", SCALEDOBJECT, "--wait", f"--timeout={ATTESA_S}s"])
+        aspetta(lambda: self.autoscaler() is None, f"KEDA non cancella l'autoscaler {AUTOSCALER}")
+        return definizione
+
+    def rimetti_autoscaler(self, definizione: dict) -> None:
+        """V5: ricrea lo ScaledObject e aspetta che sia pronto, con il suo autoscaler nuovo."""
+        self.crea(definizione)
+
+        def pronto_con_autoscaler() -> bool:
+            scaledobject = self.scaledobject()
+            return bool(scaledobject) and condizioni(scaledobject).get("Ready") == "True" and self.autoscaler() is not None
+
+        aspetta(pronto_con_autoscaler, f"lo ScaledObject {SCALEDOBJECT} ricreato non è pronto")
+
+    def rimetti_dopo_un_errore(self, definizione: dict) -> None:
+        """V5: un passo del reset è fallito con lo ScaledObject tolto. Si prova a ricrearlo, perché V5 non resti senza
+        autoscaler per il reset dopo; se non riesce, conta l'errore di prima, che dice perché il reset si è fermato."""
+        try:
+            self.crea(definizione)
+        except Exception:  # noqa: BLE001
+            pass
 
     def spenti(self, selettore: str) -> bool:
         return not json.loads(self.k(["get", "pods", "-l", selettore, "-o", "json"]))["items"]
@@ -316,20 +417,32 @@ class Reset:
         proxy = json.loads(self.k(["get", "--raw", "/api/v1/namespaces/default/services/toxiproxy:api/proxy/proxies/postgres"]))
         if toxic_presenti(proxy):
             problemi.append(f"Toxiproxy ha ancora dei toxic: {', '.join(toxic_presenti(proxy))}")
+        if self.v.worker_max:
+            scaledobject = self.scaledobject()
+            problemi += (controlla_autoscaler(scaledobject, self.autoscaler(), self.v) if scaledobject
+                         else [f"lo ScaledObject {SCALEDOBJECT} non c'è: KEDA non comanda i worker"])
         return problemi
 
     def esegui(self) -> dict:
         """Il reset intero. Alza ErroreReset se un passo non si può fare; altrimenti dà i controlli falliti."""
         inizio = time.time()
         uid_prima = {p["metadata"]["uid"] for p in self.pods()["items"]}
-        self.spegni_calcolo()
-        if self.v.replica:
-            self.ricrea_cluster_db()
-        if self.v.dati:
-            self.ricrea(self.v.dati)
-        self.pulisci()
-        self.ricrea(["toxiproxy"])
-        self.accendi_calcolo()
+        scaledobject = self.togli_autoscaler() if self.v.worker_max else None
+        try:
+            self.spegni_calcolo()
+            if self.v.replica:
+                self.ricrea_cluster_db()
+            if self.v.dati:
+                self.ricrea(self.v.dati)
+            self.pulisci()
+            self.ricrea(["toxiproxy"])
+            self.accendi_calcolo()  # in V5 i worker al minimo: lo ScaledObject li trova già lì
+        except BaseException:
+            if scaledobject is not None:
+                self.rimetti_dopo_un_errore(scaledobject)
+            raise
+        if scaledobject is not None:
+            self.rimetti_autoscaler(scaledobject)
         problemi = self.controlli(uid_prima)
         fine = time.time()
         return {"versione": self.v.nome, "ts_inizio": inizio, "ts_fine": fine, "durata_s": round(fine - inizio, 1),
@@ -355,7 +468,9 @@ def leggi_parametri() -> dict:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("--versione", required=True, choices=["v1", "v2", "v3", "v4a", "v4s"])
+    parser.add_argument("--versione", required=True, choices=["v1", "v2", "v3", "v4a", "v4s", "v5"])
+    parser.add_argument("--worker", type=int, default=None,
+                        help="solo v3: quanti worker accendere al posto di versioni.worker_v3 (le varianti 1 e 10 worker)")
     parser.add_argument("--cartella", default=None, help="cartella del run: ci si scrive reset.json")
     parser.add_argument("--ingresso", default="http://localhost:8080", help="indirizzo dell'API dal computer")
     parser.add_argument("--contesto", default="kind-kintsugi")
@@ -368,7 +483,8 @@ def main() -> None:
                               check=True, capture_output=True, text=True).stdout
 
     try:
-        risultato = Reset(kubectl, versione_attesa(argomenti.versione, leggi_parametri()), argomenti.ingresso).esegui()
+        versione = versione_attesa(argomenti.versione, leggi_parametri(), argomenti.worker)
+        risultato = Reset(kubectl, versione, argomenti.ingresso).esegui()
     except (ErroreReset, subprocess.CalledProcessError, FileNotFoundError) as errore:
         sys.exit(f"errore: {getattr(errore, 'stderr', None) or errore}")
     if argomenti.cartella:

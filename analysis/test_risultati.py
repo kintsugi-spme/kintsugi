@@ -32,7 +32,7 @@ def scrivi_csv(percorso, intestazione, righe):
 
 def run_finto(cartella, *, guasto=None, durata_s=300, ritmo=10, fermo_s=(), stato="completato", criteri=CRITERI_BUONI,
               carico="W1", latenza_s=0.05, end_to_end_s=0.02, persi=0, dead_letter=0, duplicati=0, sfasamento_s=0.0,
-              worker=None, senza=()):
+              worker=None, senza=(), variante=None):
     """Un run di `durata_s` secondi a `ritmo` ordini/s. Nell'intervallo `fermo_s` (da, a) le richieste falliscono (503)
     e gli ordini non si salvano. `persi`/`dead_letter`: tanti ordini accettati (fuori dal fermo) mancano dal database.
     `worker`: [(secondi, worker pronti)] per prometheus.csv. `senza`: i file da non scrivere."""
@@ -67,6 +67,8 @@ def run_finto(cartella, *, guasto=None, durata_s=300, ritmo=10, fermo_s=(), stat
                    + [[iso(t), risultati.WORKER_PRONTI, "deployment=api;namespace=default", 3] for t, _ in worker])
     meta = {"run_id": cartella.name, "versione": "V2", "carico": {"nome": carico, "ritmo": ritmo, "mu1": None},
             "guasto": guasto, "ripetizione": 1, "stato": stato, "carico_t0": iso(0), "criteri_di_validita": criteri}
+    if variante is not None:
+        meta["variante"] = variante
     (cartella / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
     return cartella
 
@@ -87,6 +89,15 @@ def test_un_run_con_guasto_ha_fermo_categorie_e_mediane(tmp_path):
     assert (r["ordini_persi"], r["ordini_in_dead_letter"], r["duplicati"], r["ordini_dopo_timeout"]) == (2, 1, 3, 0)
     assert r["mediana_end_to_end_s"] == pytest.approx(0.02) and r["mediana_latenza_client_s"] == pytest.approx(0.05)
     assert r["worker_secondi_w2"] is None
+
+
+def test_la_variante_distingue_v3_con_1_3_e_10_worker(tmp_path):
+    for nome, variante in (("V3-nessuno-W2-r1", None), ("V3-1w-nessuno-W2-r1", "1 worker"),
+                           ("V3-10w-nessuno-W2-r1", "10 worker")):
+        run_finto(tmp_path / f"20261205-100000-{nome}", variante=variante)
+    righe = {r["run_id"].split("-", 2)[2]: r["variante"] for r in risultati.raccogli(tmp_path, PARAMETRI)}
+    # i run di prima della variante (meta.json senza la chiave) restano con la variante vuota
+    assert righe == {"V3-nessuno-W2-r1": "", "V3-1w-nessuno-W2-r1": "1 worker", "V3-10w-nessuno-W2-r1": "10 worker"}
 
 
 def test_senza_guasto_il_fermo_resta_vuoto(tmp_path):

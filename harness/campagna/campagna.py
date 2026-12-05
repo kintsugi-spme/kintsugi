@@ -41,8 +41,9 @@ ricrea con `make`. Ogni run lo fa harness/run/run.py, con il suo reset e i suoi 
 Un run di controllo non valido ferma il blocco: l'ambiente non è quello degli altri blocchi. A fine blocco si
 aggiorna `data/<ambiente>/risultati.csv` con analysis/risultati.py.
 
-Per ora run.py fa V1, V2, V3, V4a e V4s (V5 arriva con la #130) e non ha le varianti (sonde standard, worker
-fissi): `--piano` dice quali run non si possono ancora lanciare, e un blocco si ferma prima di uno di questi.
+run.py fa tutte le versioni, V1-V5, e V3 con 1 e 10 worker fissi (`--worker`, #130): la versione resta V3, accesa
+con `make v3`, e i worker li porta al numero giusto il reset di ogni run. Non fa ancora le sonde standard di F7
+(#161): `--piano` dice quali run non si possono ancora lanciare, e un blocco si ferma prima di uno di questi.
 """
 
 import argparse
@@ -69,6 +70,15 @@ VARIANTI_PREDEFINITE = {None, "sonde veloci", "3 worker"}
 
 class ErroreCampagna(RuntimeError):
     """La campagna non può andare avanti: il messaggio dice perché e cosa fare."""
+
+
+def worker_della_variante(variante: str | None) -> int | None:
+    """«1 worker» → 1, «10 worker» → 10 (V3 con worker fissi, D0025). None per «3 worker», che è V3 com'è
+    (VARIANTI_PREDEFINITE), e per le varianti che non sono un numero di worker."""
+    if variante in VARIANTI_PREDEFINITE:
+        return None
+    parti = variante.split()
+    return int(parti[0]) if len(parti) == 2 and parti[0].isdigit() and parti[1] == "worker" else None
 
 
 @dataclass(frozen=True)
@@ -145,16 +155,19 @@ def piano_di_run(r: RunDelPiano, parametri: dict) -> "modulo_run.Piano":
     # Maiuscole come le scrive --versione di run.py (V4A): la cartella del run si cerca con piano.id.
     return modulo_run.Piano(r.versione.upper(), r.carico, r.guasto, r.ripetizione, ritmo, mu1, parametri["run"],
                             float(parametri["tempi"]["soglia_secondo_disponibile_percentuale"]),
-                            float(parametri["tempi"]["timeout_client_s"]))
+                            float(parametri["tempi"]["timeout_client_s"]), worker_della_variante(r.variante))
 
 
 def perche_non_si_lancia(r: RunDelPiano, parametri: dict) -> str | None:
     """None se run.py sa già fare questo run; altrimenti il motivo."""
-    if r.variante not in VARIANTI_PREDEFINITE:
+    worker = worker_della_variante(r.variante)
+    if r.variante not in VARIANTI_PREDEFINITE and worker is None:
         return f"variante «{r.variante}»: run.py non la fa ancora"
     try:
         modulo_run.controlla_piano(piano_di_run(r, parametri))
-    except modulo_run.ErroreRun as errore:
+        if worker is not None:  # i limiti di --worker, come li controlla run.py prima di partire
+            modulo_run.modulo_reset.versione_attesa(r.versione.lower(), parametri, worker)
+    except (modulo_run.ErroreRun, modulo_run.modulo_reset.ErroreReset) as errore:
         return str(errore)
     return None
 
@@ -162,6 +175,8 @@ def perche_non_si_lancia(r: RunDelPiano, parametri: dict) -> str | None:
 def argomenti_di_run(r: RunDelPiano, parametri: dict, ambiente: str) -> list[str]:
     ritmo, mu1 = ritmo_e_mu1(r, parametri)
     argomenti = ["--versione", r.versione, "--carico", r.carico, "--ripetizione", str(r.ripetizione), "--ambiente", ambiente]
+    if worker_della_variante(r.variante) is not None:
+        argomenti += ["--worker", str(worker_della_variante(r.variante))]
     if r.guasto:
         argomenti += ["--guasto", r.guasto]
     if ritmo is not None:

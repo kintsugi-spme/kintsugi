@@ -6,6 +6,7 @@ Nessun cluster e nessun JMeter: `Finto` fa avanzare un orologio a ogni attesa e 
 al ritmo chiesto, con il guasto come finestra di richieste fallite. Il run vero (V2, F1, W1) è nel diario.
 """
 
+import dataclasses
 import json
 import os
 import socket
@@ -381,7 +382,8 @@ def test_meta_ha_commit_computer_configurazione_e_parametri(tmp_path):
     (piano(guasto="F6"), "guasto F6: scegli tra"),
     (piano(guasto="F2", versione="V2"), "non si fa su V2"),
     (piano(guasto="F7", versione="V3"), "non si fa su V3"),
-    (piano(versione="V5"), "#130"),
+    (piano(versione="V6"), "scegli tra V1, V2, V3, V4a, V4s e V5"),
+    (piano("F1", versione="V5"), "non si fa su V5"),
     (piano("F1", versione="V4A"), "non si fa su V4A"),
     (run.Piano("V2", "W1", "F1", 1, None, None, RUN, 99, 2.0), "vuole --ritmo"),
     (run.Piano("V3", "W2", None, 1, None, None, RUN, 99, 2.0), "vuole --mu1"),
@@ -393,7 +395,8 @@ def test_un_piano_che_non_ha_senso_e_rifiutato(p, motivo):
 
 def test_piani_validi():
     for p in (piano(), piano("F4", versione="V3"), piano("F2", versione="V3"), piano("F5"), piano("F7"), piano(None, "W2", "V3"),
-              piano("F4", versione="V4A"), piano("F4", versione="V4S"), piano(None, versione="V4S")):
+              piano("F4", versione="V4A"), piano("F4", versione="V4S"), piano(None, versione="V4S"),
+              piano(None, "W2", "V5")):
         run.controlla_piano(p)
 
 
@@ -440,6 +443,59 @@ def test_l_id_del_run_ha_data_versione_guasto_carico_e_ripetizione():
     ora = datetime(2026, 11, 27, 10, 5, 30, tzinfo=timezone.utc)
     assert run.id_del_run(piano(), ora) == "20261127-100530-V2-F1-W1-r1"
     assert run.id_del_run(piano(None, "W2", "V3"), ora) == "20261127-100530-V3-nessuno-W2-r1"
+
+
+# --- V3 con 1 e 10 worker fissi (D0025, #130) ---
+
+def con_worker(p, worker):
+    return dataclasses.replace(p, worker=worker)
+
+
+def test_l_id_e_la_variante_dicono_quanti_worker():
+    ora = datetime(2026, 12, 5, 10, 5, 30, tzinfo=timezone.utc)
+    uno, dieci = con_worker(piano(None, "W2", "V3"), 1), con_worker(piano(None, "W2", "V3"), 10)
+    assert run.id_del_run(uno, ora) == "20261205-100530-V3-1w-nessuno-W2-r1"
+    assert run.id_del_run(dieci, ora) == "20261205-100530-V3-10w-nessuno-W2-r1"
+    assert uno.variante == "1 worker" and dieci.variante == "10 worker" and piano(None, "W2", "V3").variante is None
+    # la campagna cerca la cartella dalla fine del nome: un id non deve essere la fine di un altro
+    ids = [p.id for p in (piano(None, "W2", "V3"), uno, dieci)]
+    assert not any(a != b and a.endswith(b) for a in ids for b in ids)
+
+
+@pytest.mark.parametrize("p, motivo", [
+    (con_worker(piano(None, "W2", "V5"), 10), "solo per V3"),
+    (con_worker(piano(None, "W2", "V2"), 1), "solo per V3"),
+    (con_worker(piano(None, "W2", "V3"), 0), "almeno un worker"),
+])
+def test_worker_fuori_da_v3_o_a_zero_e_rifiutato(p, motivo):
+    with pytest.raises(run.ErroreRun, match=motivo):
+        run.controlla_piano(p)
+
+
+def test_meta_ha_la_variante(tmp_path):
+    _, _, meta = esegui(tmp_path, Finto(), con_worker(piano(None, "W2", "V3"), 10))
+    assert meta["versione"] == "V3" and meta["variante"] == "10 worker"
+    _, _, meta = esegui(tmp_path, Finto(), piano(None, "W2", "V3"))
+    assert meta["variante"] is None
+
+
+def test_il_reset_vero_accende_i_worker_della_variante(monkeypatch):
+    viste = []
+
+    class ResetFinto:
+        def __init__(self, kubectl, versione, ingresso):
+            viste.append(versione)
+
+        def esegui(self):
+            return {"durata_s": 1.0, "problemi": []}
+
+    monkeypatch.setattr(run, "leggi_parametri", lambda: {
+        "versioni": {"copie_api": 3, "worker_v3": 3, "worker_v5_min": 1, "worker_v5_max": 10}})
+    monkeypatch.setattr(run.modulo_reset, "Reset", ResetFinto)
+    ambiente = run.AmbienteReale(tempo_massimo_kubectl_s=5)
+    ambiente.reset(con_worker(piano(None, "W2", "V3"), 10))
+    ambiente.reset(piano(None, "W2", "V3"))
+    assert [(v.nome, v.worker) for v in viste] == [("v3", 10), ("v3", 3)]
 
 
 # --- l'arretrato in V3 e V5 e il guasto che non parte (revisione della #148) ---
