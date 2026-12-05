@@ -209,14 +209,39 @@ def test_coda_con_titoli_e_avvisi():
 
 
 def test_versioni_attese_dai_parametri():
-    parametri = {"versioni": {"copie_api": 3, "worker_v3": 3}}
+    parametri = {"versioni": {"copie_api": 3, "worker_v3": 3, "worker_v5_min": 1, "worker_v5_max": 10}}
     assert reset.versione_attesa("v1", parametri) == reset.Versione("v1", 1, 0)
     assert reset.versione_attesa("v2", parametri) == reset.Versione("v2", 3, 0)
     assert reset.versione_attesa("v3", parametri) == reset.Versione("v3", 3, 3)
     assert reset.versione_attesa("v4a", parametri) == reset.Versione("v4a", 3, 0, "asincrona", 2)
     assert reset.versione_attesa("v4s", parametri) == reset.Versione("v4s", 3, 0, "sincrona", 2)
-    with pytest.raises(reset.ErroreReset, match="V5"):
-        reset.versione_attesa("v5", parametri)
+    assert reset.versione_attesa("v5", parametri) == reset.Versione("v5", 3, 1, worker_max=10)
+    with pytest.raises(reset.ErroreReset, match="scegli tra"):
+        reset.versione_attesa("v6", parametri)
+
+
+def test_v3_con_una_variante_dei_worker_dai_parametri():
+    parametri = {"versioni": {"copie_api": 3, "worker_v3": 3, "worker_v5_min": 1, "worker_v5_max": 10}}
+    assert reset.versione_attesa("v3", parametri, 1) == reset.Versione("v3", 3, 1)
+    assert reset.versione_attesa("v3", parametri, 10) == reset.Versione("v3", 3, 10)
+    with pytest.raises(reset.ErroreReset, match="solo per v3"):
+        reset.versione_attesa("v5", parametri, 10)
+    with pytest.raises(reset.ErroreReset, match="solo per v3"):
+        reset.versione_attesa("v2", parametri, 1)
+    for fuori in (0, 11):
+        with pytest.raises(reset.ErroreReset, match="da 1 a 10"):
+            reset.versione_attesa("v3", parametri, fuori)
+
+
+def test_v3_con_10_worker_li_accende_e_ne_controlla_10():
+    dieci = reset.Versione("v3", 3, 10)
+    c = ClusterFinto(dieci)
+    c.copie["worker"] = 3  # acceso con make v3
+    assert esegui(c)["problemi"] == []
+    assert "scale --replicas=10 deployment/worker" in c.registro
+    c.copie["worker"] = 3  # se ne restassero 3, il controllo lo direbbe
+    pods = json.loads(c(["get", "pods", "-l", reset.SELETTORE_POD, "-o", "json"]))
+    assert "worker: 3 copie, ne servono 10" in reset.controlla_pod(pods, NODI, dieci, set())
 
 
 # --- V4: il database è il cluster `db` di CloudNativePG (#129) ---
@@ -340,3 +365,108 @@ def test_v4_istanza_senza_ruolo_e_segnalata():
             *(pod(f"api-{i}") for i in range(3))]
     pods[1]["metadata"]["labels"].pop(reset.RUOLO_ISTANZA)
     assert controlla(pods, V4A) == ["db-2: l'operatore non gli ha ancora dato un ruolo (primario o standby)"]
+
+
+# --- V5: i worker li comanda KEDA con lo ScaledObject `worker` (#130) ---
+
+V5 = reset.Versione("v5", 3, 1, worker_max=10)
+
+
+def scaledobject(minimo=1, massimo=10, pronto="True", in_pausa="False"):
+    return {"apiVersion": "keda.sh/v1alpha1", "kind": "ScaledObject",
+            "metadata": {"name": "worker", "namespace": "default", "uid": "uid-so", "resourceVersion": "77",
+                         "labels": {"kintsugi/versione": "v5"}, "finalizers": ["finalizer.keda.sh"],
+                         "annotations": {"autoscaling.keda.sh/paused": "true"} if in_pausa == "True" else {}},
+            "spec": {"scaleTargetRef": {"name": "worker"}, "minReplicaCount": minimo, "maxReplicaCount": massimo},
+            "status": {"conditions": [{"type": "Ready", "status": pronto}, {"type": "Paused", "status": in_pausa}]}}
+
+
+def autoscaler(minimo=1, massimo=10):
+    return {"metadata": {"name": reset.AUTOSCALER}, "spec": {"minReplicas": minimo, "maxReplicas": massimo}}
+
+
+class ClusterV5Finto(ClusterFinto):
+    """Come ClusterFinto per V3, più lo ScaledObject e l'autoscaler di KEDA. Si parte da com'è subito dopo un picco:
+    10 worker accesi, tenuti dalla finestra di stabilità dell'autoscaler."""
+
+    def __init__(self, versione=V5, senza_scaledobject=False, pulizia_che_fallisce=False):
+        super().__init__(versione)
+        self.copie["worker"] = 10
+        self.so = None if senza_scaledobject else scaledobject()
+        self.hpa = None if senza_scaledobject else autoscaler()
+        self.pulizia_che_fallisce = pulizia_che_fallisce
+        self.creato = None
+
+    def __call__(self, args: list[str]) -> str:
+        comando = " ".join(args)
+        if args[:2] == ["get", "scaledobject"]:
+            self.registro.append(comando)
+            return json.dumps({"items": [self.so] if self.so else []})
+        if args[:2] == ["get", "hpa"]:
+            self.registro.append(comando)
+            return json.dumps({"items": [self.hpa] if self.hpa else []})
+        if args[:3] == ["delete", "scaledobject", "worker"]:
+            self.registro.append(comando)
+            self.so = self.hpa = None  # KEDA cancella l'autoscaler che aveva creato
+            return ""
+        if args[:2] == ["create", "-f"]:
+            self.registro.append(comando)
+            with open(args[2], encoding="utf-8") as f:
+                self.creato = json.load(f)
+            spec = self.creato["spec"]
+            self.so = {**self.creato, "status": {"conditions": [{"type": "Ready", "status": "True"}]}}
+            self.hpa = autoscaler(spec["minReplicaCount"], spec["maxReplicaCount"])
+            return ""
+        if self.pulizia_che_fallisce and "TRUNCATE ordini, duplicati" in args:
+            raise reset.ErroreReset("psql non risponde")
+        return super().__call__(args)
+
+
+def test_v5_toglie_lo_scaledobject_prima_e_lo_rimette_con_i_worker_al_minimo():
+    c = ClusterV5Finto()
+    risultato = esegui(c)
+    assert risultato["problemi"] == []
+    togli = c.indice("delete scaledobject worker")
+    spegni = c.indice("scale --replicas=0 deployment/api deployment/worker")
+    pulisci = c.indice("TRUNCATE")
+    minimo = c.indice("scale --replicas=1 deployment/worker")
+    rimetti = c.indice("create -f")
+    # l'autoscaler non c'è quando si spengono i worker, e torna quando sono già al minimo
+    assert togli < spegni < pulisci < minimo < rimetti
+    assert c.copie["worker"] == 1 and c.code == {"ordini": 0, "ordini.falliti": 0}
+
+
+def test_v5_lo_scaledobject_ricreato_e_quello_acceso_senza_stato_ne_annotazioni():
+    c = ClusterV5Finto()
+    c.so = scaledobject(in_pausa="True")
+    esegui(c)
+    assert c.creato == {"apiVersion": "keda.sh/v1alpha1", "kind": "ScaledObject",
+                        "metadata": {"name": "worker", "namespace": "default", "labels": {"kintsugi/versione": "v5"}},
+                        "spec": {"scaleTargetRef": {"name": "worker"}, "minReplicaCount": 1, "maxReplicaCount": 10}}
+
+
+def test_v5_senza_scaledobject_si_ferma_prima_di_toccare_qualcosa():
+    c = ClusterV5Finto(senza_scaledobject=True)
+    with pytest.raises(reset.ErroreReset, match="make v5"):
+        esegui(c)
+    assert not any(comando.startswith(("scale", "rollout", "exec", "delete")) for comando in c.registro)
+
+
+def test_v5_se_un_passo_fallisce_lo_scaledobject_si_ricrea_lo_stesso():
+    c = ClusterV5Finto(pulizia_che_fallisce=True)
+    with pytest.raises(reset.ErroreReset, match="psql non risponde"):
+        esegui(c)
+    assert c.so is not None and c.creato["metadata"]["name"] == "worker"
+
+
+@pytest.mark.parametrize("so, hpa, problema", [
+    (scaledobject(pronto="False"), autoscaler(), "lo ScaledObject worker non è pronto (Ready: False)"),
+    (scaledobject(in_pausa="True"), autoscaler(), "lo ScaledObject worker è in pausa: KEDA non muove i worker"),
+    (scaledobject(massimo=8), autoscaler(1, 8), "lo ScaledObject worker va da 1 a 8 worker, config/parametri.yaml da 1 a 10: "
+                                               "rifai `make v5`"),
+    (scaledobject(), None, f"l'autoscaler {reset.AUTOSCALER} non c'è: KEDA non comanda i worker"),
+    (scaledobject(), autoscaler(2, 10), f"l'autoscaler {reset.AUTOSCALER} va da 2 a 10 worker, ne servono da 1 a 10"),
+])
+def test_v5_autoscaler_sbagliato_e_segnalato(so, hpa, problema):
+    problemi = reset.controlla_autoscaler(so, hpa, V5)
+    assert problema in problemi and len(problemi) == (2 if so["spec"]["maxReplicaCount"] == 8 else 1)
