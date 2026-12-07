@@ -1,0 +1,33 @@
+# Solo V4 (#129): Toxiproxy si collega al database nel ciclo che accetta i clienti e senza tempo massimo. Dopo un
+# failover il pod del primario cancellato non risponde più, e un tentativo verso il suo indirizzo blocca tutti i
+# clienti nuovi per circa 2 minuti (diario `2026-11-24-toxiproxy.md`, tabella dei limiti). Toxiproxy non ha
+# un'opzione per questo: lo si dice a Linux nella rete del pod, riducendo i ritentativi di una connessione senza
+# risposta (guasti.v4_toxiproxy_ritentativi_connessione). In V1-V3 il database riparte nello stesso pod e
+# risponde subito «connessione rifiutata»: non serve.
+#
+# L'impostazione di rete si scrive solo da un contenitore privilegiato: questo parte prima di Toxiproxy, scrive il
+# numero ed esce. Usa l'immagine dell'app, già nei nodi (quella di Toxiproxy non ha una shell).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: toxiproxy
+spec:
+  template:
+    spec:
+      initContainers:
+        - name: ritentativi-di-connessione
+          image: kintsugi:dev
+          imagePullPolicy: Never  # come l'API: l'immagine è caricata nei nodi da make
+          command: ["sh", "-c", "echo \"$RITENTATIVI\" > /proc/sys/net/ipv4/tcp_syn_retries"]
+          env:
+            - name: RITENTATIVI
+              valueFrom:
+                configMapKeyRef:
+                  name: parametri
+                  key: V4_TOXIPROXY_RITENTATIVI
+          securityContext:
+            privileged: true
+            runAsUser: 0
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { cpu: 100m, memory: 64Mi }

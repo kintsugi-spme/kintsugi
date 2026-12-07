@@ -27,7 +27,8 @@ def parametri(matrice=MATRICE, ore=3, tentativi=3):
             "tempi": {"soglia_secondo_disponibile_percentuale": 99, "timeout_client_s": 2},
             "carichi": {"w1_ritmo_ordini_s": 27, "w3_ritmo_v1_ordini_s": 135, "w3_ritmo_v2_ordini_s": 420,
                         "w3_ritmo_v3_ordini_s": 82},
-            "capacita": {"mu1_ordini_s": 17.7}}
+            "capacita": {"mu1_ordini_s": 17.7},
+            "versioni": {"copie_api": 3, "worker_v3": 3, "worker_v5_min": 1, "worker_v5_max": 10}}
 
 
 VALIDO = ("completato", True)
@@ -138,6 +139,32 @@ def test_ritmo_e_argomenti_di_run_py_vengono_dai_parametri():
     assert campagna.argomenti_di_run(f1, p, "locale")[-4:] == ["--guasto", "F1", "--ritmo", "27"]
     w2 = campagna.RunDelPiano(3, "g", "W2 V3 3 worker", 1, "V3", "W2", None, "3 worker")
     assert campagna.argomenti_di_run(w2, p, "locale")[-2:] == ["--mu1", "17.7"]
+    assert "--worker" not in campagna.argomenti_di_run(w2, p, "locale")  # 3 worker: V3 com'è
+
+
+def test_v3_con_1_e_10_worker_passa_worker_a_run_py_e_lo_mette_nel_nome_della_cartella():
+    p = parametri()
+    for worker in (1, 10):
+        testo = f"W2 V3 {worker} worker"
+        r = campagna.RunDelPiano(1, "g", testo, 2, *campagna.leggi_configurazione(testo))
+        assert campagna.argomenti_di_run(r, p, "locale") == ["--versione", "V3", "--carico", "W2", "--ripetizione", "2",
+                                                             "--ambiente", "locale", "--worker", str(worker), "--mu1", "17.7"]
+        assert campagna.piano_di_run(r, p).id == f"V3-{worker}w-nessuno-W2-r2"
+    tre = campagna.RunDelPiano(1, "g", "W2 V3 3 worker", 2, *campagna.leggi_configurazione("W2 V3 3 worker"))
+    assert campagna.piano_di_run(tre, p).id == "V3-nessuno-W2-r2"
+
+
+def test_il_numero_di_worker_si_legge_dalla_variante():
+    assert campagna.worker_della_variante("1 worker") == 1 and campagna.worker_della_variante("10 worker") == 10
+    for variante in (None, "3 worker", "sonde veloci", "sonde standard", "tanti worker", "1 worker fissi"):
+        assert campagna.worker_della_variante(variante) is None
+
+
+def test_la_versione_passa_a_run_py_in_maiuscolo_come_nel_nome_della_cartella():
+    # run.py mette in maiuscolo --versione (V4A) e la cartella del run finisce con piano.id: con «V4a» la campagna
+    # non troverebbe la cartella del run appena fatto.
+    r = campagna.RunDelPiano(1, "g", "F4 V4a", 1, *campagna.leggi_configurazione("F4 V4a"))
+    assert campagna.piano_di_run(r, parametri()).id == "V4a-F4-W1-r1"
 
 
 def test_quello_che_run_py_non_fa_ancora_si_dice_con_il_motivo():
@@ -145,9 +172,12 @@ def test_quello_che_run_py_non_fa_ancora_si_dice_con_il_motivo():
     def motivo(testo):
         return campagna.perche_non_si_lancia(campagna.RunDelPiano(1, "g", testo, 1, *campagna.leggi_configurazione(testo)), p)
     assert motivo("F1 V2") is None and motivo("W2 V3 3 worker") is None and motivo("F7 V2 sonde veloci") is None
-    assert "V4a" in motivo("F4 V4a") and "#129" in motivo("F4 V4a")
-    assert "1 worker" in motivo("W2 V3 1 worker")
-    assert "sonde standard" in motivo("F7 V2 sonde standard")
+    assert motivo("F4 V4a") is None and motivo("F4 V4s") is None and motivo("W1 V4a") is None  # #129
+    assert motivo("W2 V5") is None  # #130
+    assert motivo("W2 V3 1 worker") is None and motivo("W2 V3 10 worker") is None  # #130
+    assert "da 1 a 10" in motivo("W2 V3 11 worker")
+    assert "solo per V3" in motivo("W2 V5 10 worker")
+    assert "sonde standard" in motivo("F7 V2 sonde standard")  # #161
 
 
 # --- i blocchi ---------------------------------------------------------------------------------------------------------
@@ -237,12 +267,22 @@ def test_un_run_di_controllo_non_valido_ferma_il_blocco_prima_della_matrice(tmp_
 
 
 def test_un_blocco_si_ferma_prima_di_un_run_che_run_py_non_sa_ancora_fare(tmp_path):
-    matrice = [{"gruppo": "V4", "ripetizioni": 2, "configurazioni": ["F4 V4a"]}]
+    matrice = [{"gruppo": "F7, sonde standard", "ripetizioni": 2, "configurazioni": ["F7 V2 sonde standard"]}]
     amb = Finto()
     c = nuova(tmp_path, p=parametri(matrice=matrice), esecutore=amb)
     motivo = c.blocco()
-    assert "non si può ancora lanciare" in motivo and "#129" in motivo
+    assert "non si può ancora lanciare" in motivo and "sonde standard" in motivo
     assert amb.lanciati == [(0, "W1 V2", 0)]  # solo il controllo
+
+
+def test_i_run_di_v3_con_1_3_e_10_worker_si_fanno_senza_rifare_make(tmp_path):
+    matrice = [{"gruppo": "W2", "ripetizioni": 2,
+                "configurazioni": ["W2 V3 3 worker", "W2 V3 1 worker", "W2 V3 10 worker"]}]
+    amb = Finto()
+    c = nuova(tmp_path, p=parametri(matrice=matrice), esecutore=amb)
+    assert c.blocco() == "campagna finita: la coda è vuota"
+    assert len(amb.lanciati) == 7  # il controllo e i 6 run
+    assert amb.accese == ["V2", "V3"]  # i worker li porta al numero giusto il reset di ogni run
 
 
 def test_se_make_non_riesce_il_blocco_si_ferma_e_lo_scrive(tmp_path):

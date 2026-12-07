@@ -6,7 +6,8 @@
 Guarda le cartelle dei run (quelle con un `meta.json` di harness/run/run.py: versione, carico e ripetizione; le
 scalate e gli svuotamenti delle misure di capacità no) e per ognuna scrive:
 
-    run_id, versione, guasto, carico, ripetizione     da meta.json; ripetizione 0 = run di controllo (D0025)
+    run_id, versione, variante, guasto, carico,       da meta.json; ripetizione 0 = run di controllo (D0025); variante
+    ripetizione                                       come nella matrice («1 worker», «10 worker»), vuota senza
     stato, valido, motivo                             valido: stato `completato` e `criteri_di_validita.valido`
     fermo_accettazione_s, fermo_completamento_s       dal guasto al ripristino, con le regole di analysis/fermo.py;
                                                       vuoti senza guasto o se il ripristino non c'è
@@ -39,7 +40,7 @@ import fermo
 from categorie import (COMPLETATO_DOPO_TIMEOUT, FALLITO, IN_DEAD_LETTER, PERSO, ErroreDati, classifica, esito_positivo,
                        leggi_colonne, normalizza)
 
-COLONNE = ["run_id", "versione", "guasto", "carico", "ripetizione", "stato", "valido", "motivo",
+COLONNE = ["run_id", "versione", "variante", "guasto", "carico", "ripetizione", "stato", "valido", "motivo",
            "fermo_accettazione_s", "ripristinato_accettazione", "fermo_completamento_s", "ripristinato_completamento",
            "ordini_inviati", "ordini_falliti", "ordini_persi", "ordini_in_dead_letter", "ordini_dopo_timeout", "duplicati",
            "mediana_end_to_end_s", "mediana_latenza_client_s", "worker_secondi_w2", "problemi"]
@@ -138,7 +139,8 @@ def riga_del_run(cartella: Path, meta: dict, parametri: dict) -> dict:
     valido = meta.get("stato") == "completato" and isinstance(criteri, dict) and criteri.get("valido") is True
     motivo = meta.get("motivo") or ("; ".join(criteri.get("motivi") or []) if isinstance(criteri, dict) else None)
     riga = dict.fromkeys(COLONNE)
-    riga |= {"run_id": cartella.name, "versione": meta["versione"], "guasto": meta.get("guasto") or "",
+    riga |= {"run_id": cartella.name, "versione": meta["versione"], "variante": meta.get("variante") or "",
+             "guasto": meta.get("guasto") or "",
              "carico": meta["carico"].get("nome"), "ripetizione": meta["ripetizione"], "stato": meta.get("stato"),
              "valido": int(valido), "motivo": motivo or ""}
     problemi = []

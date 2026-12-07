@@ -44,6 +44,7 @@ MODELLO = {
 # (Kustomize `replacements`): COPIE_API e WORKER_V3 nelle `replicas` dell'API (V2, V3) e dei worker (V3);
 # le SONDA_* nelle sonde dell'API (base/kustomization.yaml). Le SONDA_STANDARD_* sono per il guasto F7.
 # WORKER_V5_* e KEDA_* vanno nello ScaledObject di V5 (overlays/v5/kustomization.yaml).
+# V4_TOXIPROXY_RITENTATIVI lo legge il contenitore di avvio di Toxiproxy in V4 (overlays/v4a/toxiproxy.yaml).
 VALORI = {
     "DEADLINE_S": ("tempi", "deadline_api_s"),
     "SERVICE_TIME_S": ("tempi", "tempo_servizio_s"),
@@ -60,6 +61,7 @@ VALORI = {
     "KEDA_CONTROLLO_0_1_S": ("keda", "controllo_keda_da_0_a_1_s"),
     "KEDA_SOGLIA": ("keda", "soglia_ordini_per_worker"),
     "KEDA_ATTESA_S": ("keda", "attesa_prima_di_togliere_s"),
+    "V4_TOXIPROXY_RITENTATIVI": ("guasti", "v4_toxiproxy_ritentativi_connessione"),
 }
 
 
