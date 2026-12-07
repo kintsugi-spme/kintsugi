@@ -16,8 +16,8 @@
 #   make togli      toglie la versione accesa, dati compresi; il cluster, l'operatore, KEDA e l'osservabilità restano
 #   make giu        cancella il cluster
 #   make verifica   i criteri di F3 (issue #86): V1-V3 funzionano e un crash F1 dà fermo e ripristino con i millisecondi
-#   make reset VERSIONE=v2   riporta la versione accesa allo stato iniziale e lo verifica (V1, V2, V3; issue #121)
-#   make run VERSIONE=V2 GUASTO=F1 CARICO=W1 RITMO=20   un run completo, dal reset all'analisi (V1, V2, V3; issue #122)
+#   make reset VERSIONE=v2   riporta la versione accesa allo stato iniziale e lo verifica (V1-V5; issue #121)
+#   make run VERSIONE=V2 GUASTO=F1 CARICO=W1 RITMO=20   un run completo, dal reset all'analisi (V1-V5; issue #122)
 #
 # Tutti i comandi di kubectl usano il contesto `kind-kintsugi`: non toccano altri cluster
 # che il computer conosca.
@@ -172,21 +172,21 @@ verifica:
 	PYTHON=$(PYTHON) ./verifica-m3.sh
 
 # Reset prima di un run (harness/reset/reset.py, issue #121): la versione resta accesa, ma torna allo stato iniziale
-# (tabelle e code vuote, pod ricreati, nessun ritardo di Toxiproxy) e lo verifica. Per ora V1, V2, V3, V4a e V4s
-# (in V4 il cluster del database si ricrea: circa 40 s). Serve PyYAML.
-#   make reset VERSIONE=v2
+# (tabelle e code vuote, pod ricreati, nessun ritardo di Toxiproxy) e lo verifica: V1, V2, V3, V4a, V4s e V5 (in V4 il
+# cluster del database si ricrea, circa 40 s; in V5 lo ScaledObject di KEDA, con i worker al minimo). Serve PyYAML.
+#   make reset VERSIONE=v2            V3 con 1 o 10 worker fissi:  make reset VERSIONE=v3 WORKER=10
 reset:
-	@test -n "$(VERSIONE)" || { echo "errore: dì quale versione è accesa, per esempio  make reset VERSIONE=v2  (v1, v2, v3, v4a o v4s)"; exit 1; }
-	$(PYTHON) ../../harness/reset/reset.py --versione $(VERSIONE)
+	@test -n "$(VERSIONE)" || { echo "errore: dì quale versione è accesa, per esempio  make reset VERSIONE=v2  (v1, v2, v3, v4a, v4s o v5)"; exit 1; }
+	$(PYTHON) ../../harness/reset/reset.py --versione $(VERSIONE) $(if $(WORKER),--worker $(WORKER))
 
 # Un run completo (harness/run/run.py, issue #122): reset, carico con JMeter, guasto al minuto 2, osservazione fino al
 # ripristino più 2 minuti (in V3 anche finché un ordine aspetta in coda), esportazione e analisi. La versione deve essere già accesa (make v1, v2, v3, v4a o v4s).
 #   make run VERSIONE=V2 GUASTO=F1 CARICO=W1 RITMO=20        GUASTO vuoto: senza guasto; CARICO=W2 vuole MU1=17.7 (la capacità di un worker, D0023)
-#   Ripetizione e altre opzioni:  make run ... RIPETIZIONE=2
+#   Ripetizione e altre opzioni:  make run ... RIPETIZIONE=2;  V3 con 1 o 10 worker fissi:  make run VERSIONE=V3 WORKER=10 ...
 run:
 	@test -n "$(VERSIONE)" -a -n "$(CARICO)" || { echo "errore: servono VERSIONE e CARICO, per esempio  make run VERSIONE=V2 GUASTO=F1 CARICO=W1 RITMO=20"; exit 1; }
 	$(PYTHON) ../../harness/run/run.py --versione $(VERSIONE) --carico $(CARICO) \
 		$(if $(GUASTO),--guasto $(GUASTO)) $(if $(RITMO),--ritmo $(RITMO)) $(if $(MU1),--mu1 $(MU1)) \
-		$(if $(RIPETIZIONE),--ripetizione $(RIPETIZIONE))
+		$(if $(RIPETIZIONE),--ripetizione $(RIPETIZIONE)) $(if $(WORKER),--worker $(WORKER))
 
 .PHONY: immagine cluster controlla prova $(VERSIONI) cnpg keda osservabilita togli giu verifica reset run

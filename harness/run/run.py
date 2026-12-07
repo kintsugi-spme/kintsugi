@@ -3,6 +3,7 @@
     python harness/run/run.py --versione V2 --guasto F1 --carico W1 --ritmo 20 --ripetizione 1
     python harness/run/run.py --versione V2 --carico W1 --ritmo 20                   senza guasto
     python harness/run/run.py --versione V3 --carico W2 --mu1 17.7                     W2 (picco), senza guasto
+    python harness/run/run.py --versione V3 --worker 10 --carico W2 --mu1 17.7         V3 con 10 worker fissi (variante)
     python harness/run/run.py --versione V4a --guasto F4 --carico W1 --ritmo 27 --ripetizione 1   failover di V4
     Da deploy/k8s:  make run VERSIONE=V2 GUASTO=F1 CARICO=W1 RITMO=20
 
@@ -50,7 +51,7 @@ Crea `data/locale/<run-id>/` e, nell'ordine:
 
 
 Il Mac non deve andare in stop durante il run (limite del 10/11): lo script si fa tenere sveglio con `caffeinate -i`
-se c'è. Vale per V1, V2, V3, V4a e V4s (il reset di V5 arriva con la #130). Il ritmo di W1 e W3 e la capacità μ1
+se c'è. Vale per V1, V2, V3, V4a, V4s e V5. Il ritmo di W1 e W3 e la capacità μ1
 per W2 non hanno un valore predefinito: vengono dalle misure delle #127 e #128.
 """
 
@@ -96,7 +97,7 @@ GUASTI = {
     "F1": ("arresto", {"V1", "V2", "V3"}), "F2": ("arresto", {"V3"}), "F3": ("arresto", {"V3"}),
     "F4": ("arresto", {"V1", "V2", "V3", "V4A", "V4S"}), "F5": ("latenza", {"V2", "V3"}), "F7": ("arresto", {"V2"}),
 }
-VERSIONI = ("V1", "V2", "V3", "V4A", "V4S")  # maiuscole come le scrive --versione
+VERSIONI = ("V1", "V2", "V3", "V4A", "V4S", "V5")  # maiuscole come le scrive --versione
 
 Richiesta = tuple[float, bool, float]  # come in analysis/fermo.py
 
@@ -116,10 +117,19 @@ class Piano:
     run: dict  # la sezione `run` di config/parametri.yaml
     soglia_percentuale: float
     timeout_client_s: float  # una richiesta partita da più di così è già nel jtl, riuscita o scaduta
+    worker: int | None = None  # solo V3: worker fissi diversi da versioni.worker_v3 (D0025); None: quelli della versione
 
     @property
     def id(self) -> str:
-        return "-".join([self.versione, self.guasto or "nessuno", self.carico, f"r{self.ripetizione}"])
+        """«V3-nessuno-W2-r1»; con una variante dei worker «V3-1w-nessuno-W2-r1». La campagna trova la cartella del
+        run dalla fine del nome: due configurazioni diverse non devono avere lo stesso id."""
+        versione = f"{self.versione}-{self.worker}w" if self.worker is not None else self.versione
+        return "-".join([versione, self.guasto or "nessuno", self.carico, f"r{self.ripetizione}"])
+
+    @property
+    def variante(self) -> str | None:
+        """Come la scrive la matrice di config/parametri.yaml («W2 V3 1 worker»): «1 worker»; None senza variante."""
+        return f"{self.worker} worker" if self.worker is not None else None
 
     @property
     def tetto_s(self) -> float:
@@ -129,7 +139,12 @@ class Piano:
 
 def controlla_piano(piano: Piano) -> None:
     if piano.versione not in VERSIONI:
-        raise ErroreRun(f"versione {piano.versione}: per ora V1, V2, V3, V4a e V4s (il reset di V5 arriva con la #130)")
+        raise ErroreRun(f"versione {piano.versione}: scegli tra V1, V2, V3, V4a, V4s e V5")
+    if piano.worker is not None:
+        if piano.versione != "V3":
+            raise ErroreRun(f"--worker vale solo per V3 (worker fissi), non per {piano.versione}")
+        if piano.worker < 1:
+            raise ErroreRun(f"--worker {piano.worker}: serve almeno un worker")
     if piano.guasto is not None:
         if piano.guasto not in GUASTI:
             raise ErroreRun(f"guasto {piano.guasto}: scegli tra {', '.join(sorted(GUASTI))}")
@@ -322,7 +337,7 @@ class Run:
         self.cartella.mkdir(parents=True, exist_ok=True)
         inizio = a.orologio()
         self.scrivi_meta(run_id=self.cartella.name, ambiente=self.cartella.parent.name, versione=p.versione,
-                         carico={"nome": p.carico, "ritmo": p.ritmo, "mu1": p.mu1}, guasto=p.guasto,
+                         variante=p.variante, carico={"nome": p.carico, "ritmo": p.ritmo, "mu1": p.mu1}, guasto=p.guasto,
                          ripetizione=p.ripetizione, commit=self.commit, host=self.host, parametri_run=p.run,
                          ts_inizio=come_testo(inizio), stato="avviato")
         # 1. la CPU del Mac a riposo, prima del reset: se è già alta il Mac non è nelle condizioni di misura
@@ -504,7 +519,8 @@ class AmbienteReale(Ambiente):
 
     def reset(self, piano: Piano) -> dict:
         parametri = leggi_parametri()
-        r = modulo_reset.Reset(self.kubectl, modulo_reset.versione_attesa(piano.versione.lower(), parametri), self.ingresso)
+        versione = modulo_reset.versione_attesa(piano.versione.lower(), parametri, piano.worker)
+        r = modulo_reset.Reset(self.kubectl, versione, self.ingresso)
         return r.esegui()
 
     def stato_computer(self) -> dict:
@@ -680,6 +696,8 @@ def id_del_run(piano: Piano, ora: datetime) -> str:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--versione", required=True, type=str.upper, choices=VERSIONI)
+    parser.add_argument("--worker", type=int, default=None,
+                        help="solo V3: worker fissi al posto di versioni.worker_v3 (le varianti 1 e 10 worker, D0025)")
     parser.add_argument("--carico", required=True, type=str.upper, choices=["W1", "W3", "W2"])
     parser.add_argument("--guasto", default=None, type=str.upper, help="F1, F2, F3, F4, F5 o F7; senza: nessun guasto")
     parser.add_argument("--ritmo", type=float, default=None, help="ordini al secondo (W1 e W3)")
@@ -691,12 +709,15 @@ def main() -> None:
                         help="non misura la CPU del Mac a riposo prima del reset (solo per le prove: meta.json lo dice)")
     a = parser.parse_args()
     parametri = leggi_parametri()
+    # `--worker 3` è V3 com'è: stesso id e stessa riga dei run di sempre, non una variante.
+    worker = None if a.versione == "V3" and a.worker == parametri["versioni"]["worker_v3"] else a.worker
     piano = Piano(a.versione, a.carico, a.guasto, a.ripetizione, a.ritmo, a.mu1, parametri["run"],
                   float(parametri["tempi"]["soglia_secondo_disponibile_percentuale"]),
-                  float(parametri["tempi"]["timeout_client_s"]))
+                  float(parametri["tempi"]["timeout_client_s"]), worker)
     try:
         controlla_piano(piano)
-    except ErroreRun as errore:
+        modulo_reset.versione_attesa(piano.versione.lower(), parametri, piano.worker)  # i limiti di --worker
+    except (ErroreRun, modulo_reset.ErroreReset) as errore:
         sys.exit(f"errore: {errore}")
     cartella = RADICE / "data" / a.ambiente / id_del_run(piano, datetime.now(timezone.utc))
     if shutil.which("caffeinate"):  # il Mac non va in stop finché questo processo è vivo (limite del 10/11)
