@@ -140,6 +140,21 @@ def test_l_end_to_end_non_dipende_dall_orologio_del_cluster(tmp_path):
     assert r["fermo_completamento_s"] == pytest.approx(4.3, abs=0.11)
 
 
+def test_il_minuto_di_riferimento_e_quello_del_run_non_quello_di_oggi(tmp_path):
+    # i parametri di oggi dicono 1 + 1 minuto; il run è stato fatto con 30 s di riscaldamento (D0027, meta.json) e le
+    # richieste lente stanno tra 90 e 120 s: fuori dal suo riferimento (30-90), dentro quello di oggi (60-120)
+    cartella = run_finto(tmp_path / "r", latenza_s=0.05)
+    righe = (cartella / "client.csv").read_text(encoding="utf-8").splitlines()
+    for i, riga in enumerate(righe[1:], 1):
+        if 900 <= i - 1 < 1200:  # 10 ordini/s: dal secondo 90 al 120
+            righe[i] = riga.rsplit(",", 1)[0] + ",0.9"
+    (cartella / "client.csv").write_text("\n".join(righe) + "\n", encoding="utf-8")
+    meta = json.loads((cartella / "meta.json").read_text(encoding="utf-8"))
+    assert risultati.riga_del_run(cartella, meta, PARAMETRI)["mediana_latenza_client_s"] == pytest.approx((0.05 + 0.9) / 2)
+    meta["parametri_run"] = {"riscaldamento_min": 0.5, "riferimento_min": 1}
+    assert risultati.riga_del_run(cartella, meta, PARAMETRI)["mediana_latenza_client_s"] == pytest.approx(0.05)
+
+
 def test_un_run_non_valido_resta_nell_elenco_con_il_motivo(tmp_path):
     r = una_riga(tmp_path, stato="completato con problemi", criteri={"valido": False, "motivi": ["cpu: CPU al 99 %"]})
     assert r["valido"] == 0 and r["motivo"] == "cpu: CPU al 99 %"
@@ -159,6 +174,20 @@ def test_w2_somma_i_worker_pronti_nella_finestra_del_costo(tmp_path):
     r = una_riga(tmp_path, carico="W2", durata_s=840, worker=worker)
     assert r["worker_secondi_w2"] == pytest.approx(600 * 1 + 120 * 3)
     assert r["problemi"] == ""
+
+
+def test_w2_la_finestra_del_costo_parte_dal_picco_mandato_davvero(tmp_path):
+    # carico.json dice che il picco è partito a 90 s; i parametri di oggi dicono 120: vale carico.json
+    worker = [(t, 4 if 90 <= t < 120 else 1) for t in range(0, 900, 5)]
+    cartella = run_finto(tmp_path / "r", carico="W2", durata_s=840, worker=worker)
+    meta = json.loads((cartella / "meta.json").read_text(encoding="utf-8"))
+    assert risultati.riga_del_run(cartella, meta, PARAMETRI)["worker_secondi_w2"] == pytest.approx(600)
+    tratti = [{"inizio_s": 0, "fine_s": 90}, {"inizio_s": 90, "fine_s": 150}, {"inizio_s": 150, "fine_s": 690}]
+    (cartella / "carico.json").write_text(json.dumps({"profilo": "w2", "tratti": tratti}), encoding="utf-8")
+    assert risultati.riga_del_run(cartella, meta, PARAMETRI)["worker_secondi_w2"] == pytest.approx(600 + 30 * 3)
+    (cartella / "carico.json").write_text(json.dumps({"profilo": "w2", "tratti": tratti[:1]}), encoding="utf-8")
+    r = risultati.riga_del_run(cartella, meta, PARAMETRI)
+    assert r["worker_secondi_w2"] is None and "carico.json" in r["problemi"]
 
 
 def test_w2_senza_prometheus_lo_dice_in_problemi(tmp_path):

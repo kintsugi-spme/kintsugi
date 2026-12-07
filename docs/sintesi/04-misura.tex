@@ -61,7 +61,7 @@ A fine run ogni identificativo inviato dal client viene assegnato a una categori
 
 \subsection{Un run}
 
-Ogni run è automatico (figura~\ref{fig:run}): reset verificato (coda vuota, tabelle ripulite, pod nello stato iniziale), un minuto di riscaldamento escluso dalle statistiche, un minuto di riferimento senza guasti, guasto al minuto 2, osservazione fino al ripristino più 2 minuti, ed esportazione dei dati. Il tetto è di \parametro{tetto_min} minuti, \parametro{tetto_min_f6_e_w2} per il guasto F6 (Kubernetes attende alcuni minuti prima di ricollocare i pod di un nodo perso) e per i run sotto W2 (con un solo worker la coda si svuota in circa 8 minuti). I run senza guasti durano 5 minuti fissi.
+Ogni run è automatico (figura~\ref{fig:run}): reset verificato (coda vuota, tabelle ripulite, pod nello stato iniziale), \parametro{riscaldamento_min}~minuti di riscaldamento esclusi dalle statistiche, un minuto di riferimento senza guasti, guasto al minuto \parametro{guasto_al_minuto}, osservazione fino al ripristino più 2 minuti, ed esportazione dei dati. Il tetto è di \parametro{tetto_min} minuti, \parametro{tetto_min_f6_e_w2} per il guasto F6 (Kubernetes attende alcuni minuti prima di ricollocare i pod di un nodo perso) e per i run sotto W2 (con un solo worker la coda si svuota in circa 8 minuti). I run senza guasti durano \parametro{senza_guasti_min} minuti fissi.
 
 Il carico segue un \textbf{modello aperto}: le richieste partono a ritmo fisso anche quando il sistema rallenta. Con un modello chiuso il generatore smetterebbe di inviare proprio durante il guasto, nascondendo il problema (\textit{coordinated omission}).
 
@@ -70,30 +70,30 @@ Il carico segue un \textbf{modello aperto}: le richieste partono a ritmo fisso a
 \begin{tikzpicture}[x=1.2cm, every node/.append style={font=\scriptsize}]
 \fill[grigiotesto!20] (-1,0) rectangle (0,0.7);
 \node at (-0.5,0.35) {reset};
-\fill[unina!25] (0,0) rectangle (1,0.7);
-\node[font=\tiny, align=center] at (0.5,0.35) {riscal-\\damento};
-\fill[unina!55] (1,0) rectangle (2,0.7);
-\node[text=white, font=\tiny, align=center] at (1.5,0.35) {riferi-\\mento};
-\fill[unina!85] (2,0) rectangle (6,0.7);
-\node[text=white, align=center] at (4,0.35) {osservazione\\fino al ripristino + 2 min};
-\fill[unina!10] (6,0) rectangle (10,0.7);
-\draw[unina!60, densely dashed] (6,0) rectangle (10,0.7);
-\node at (8,0.35) {solo se il ripristino tarda};
+\fill[unina!25] (0,0) rectangle (0.5,0.7);
+\node[font=\tiny] at (0.25,0.35) {30\,s};
+\fill[unina!55] (0.5,0) rectangle (1.5,0.7);
+\node[text=white, font=\tiny, align=center] at (1,0.35) {riferi-\\mento};
+\fill[unina!85] (1.5,0) rectangle (5.5,0.7);
+\node[text=white, align=center] at (3.5,0.35) {osservazione\\fino al ripristino + 2 min};
+\fill[unina!10] (5.5,0) rectangle (10,0.7);
+\draw[unina!60, densely dashed] (5.5,0) rectangle (10,0.7);
+\node at (7.75,0.35) {solo se il ripristino tarda};
 \fill[grigiotesto!20] (10,0) rectangle (11.2,0.7);
 \node at (10.6,0.35) {export};
 \draw[-{Latex}, grigiotesto] (-1,-0.15) -- (11.4,-0.15);
-\foreach \t/\l in {0/0, 1/1, 2/2, 4/4, 6/6, 8/8, 10/10} {
+\foreach \t/\l in {0/0, 1.5/{1,5}, 4/4, 6/6, 8/8, 10/10} {
   \draw[grigiotesto] (\t,-0.1) -- (\t,-0.2);
   \node[below, text=grigiotesto] at (\t,-0.2) {\l};
 }
 \node[below, text=grigiotesto, anchor=north west] at (11.2,-0.2) {min};
-\draw[accento, very thick] (2,-0.25) -- (2,1.05);
-\node[text=accento, above, align=center] at (2,1.05) {guasto $t_g$\\(minuto 2)};
+\draw[accento, very thick] (1.5,-0.25) -- (1.5,1.05);
+\node[text=accento, above, align=center] at (1.5,1.05) {guasto $t_g$\\(minuto \parametro{guasto_al_minuto})};
 \draw[accento, densely dashed, thick] (10,-0.25) -- (10,1.05);
 \node[text=accento, above, align=center] at (10,1.05) {tetto: \parametro{tetto_min} min\\(\parametro{tetto_min_f6_e_w2} per F6 e W2)};
-\draw[decorate, decoration={brace, amplitude=4pt, mirror}, grigiotesto] (0,-0.75) -- node[below=3pt, etichetta] {escluso dalle statistiche} (1,-0.75);
+\draw[decorate, decoration={brace, amplitude=4pt, mirror}, grigiotesto] (0,-0.75) -- node[below=3pt, etichetta] {riscaldamento, escluso} (0.5,-0.75);
 \end{tikzpicture}
-\caption{Struttura di un run: la durata tipica è di 5--6 minuti.}
+\caption{Struttura di un run: la durata tipica, reset compreso, è di 4--6 minuti.}
 \label{fig:run}
 \end{figure}
 

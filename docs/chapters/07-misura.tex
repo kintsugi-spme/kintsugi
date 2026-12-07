@@ -82,43 +82,43 @@ Ogni run è automatico e segue la sequenza della figura~\ref{fig:run}.
 \begin{tikzpicture}[x=1.2cm, every node/.append style={font=\scriptsize}]
 \fill[grigiotesto!20] (-1,0) rectangle (0,0.7);
 \node at (-0.5,0.35) {reset};
-\fill[unina!25] (0,0) rectangle (1,0.7);
-\node[font=\tiny, align=center] at (0.5,0.35) {riscal-\\damento};
-\fill[unina!55] (1,0) rectangle (2,0.7);
-\node[text=white, font=\tiny, align=center] at (1.5,0.35) {riferi-\\mento};
-\fill[unina!85] (2,0) rectangle (6,0.7);
-\node[text=white, align=center] at (4,0.35) {osservazione\\fino al ripristino + 2 min};
-\fill[unina!10] (6,0) rectangle (10,0.7);
-\draw[unina!60, densely dashed] (6,0) rectangle (10,0.7);
-\node at (8,0.35) {solo se il ripristino tarda};
+\fill[unina!25] (0,0) rectangle (0.5,0.7);
+\node[font=\tiny] at (0.25,0.35) {30\,s};
+\fill[unina!55] (0.5,0) rectangle (1.5,0.7);
+\node[text=white, font=\tiny, align=center] at (1,0.35) {riferi-\\mento};
+\fill[unina!85] (1.5,0) rectangle (5.5,0.7);
+\node[text=white, align=center] at (3.5,0.35) {osservazione\\fino al ripristino + 2 min};
+\fill[unina!10] (5.5,0) rectangle (10,0.7);
+\draw[unina!60, densely dashed] (5.5,0) rectangle (10,0.7);
+\node at (7.75,0.35) {solo se il ripristino tarda};
 \fill[grigiotesto!20] (10,0) rectangle (11.2,0.7);
 \node at (10.6,0.35) {export};
 \draw[-{Latex}, grigiotesto] (-1,-0.15) -- (11.4,-0.15);
-\foreach \t/\l in {0/0, 1/1, 2/2, 4/4, 6/6, 8/8, 10/10} {
+\foreach \t/\l in {0/0, 1.5/{1,5}, 4/4, 6/6, 8/8, 10/10} {
   \draw[grigiotesto] (\t,-0.1) -- (\t,-0.2);
   \node[below, text=grigiotesto] at (\t,-0.2) {\l};
 }
 \node[below, text=grigiotesto, anchor=north west] at (11.2,-0.2) {min};
-\draw[accento, very thick] (2,-0.25) -- (2,1.05);
-\node[text=accento, above, align=center] at (2,1.05) {guasto $t_g$\\(minuto 2)};
+\draw[accento, very thick] (1.5,-0.25) -- (1.5,1.05);
+\node[text=accento, above, align=center] at (1.5,1.05) {guasto $t_g$\\(minuto \parametro{guasto_al_minuto})};
 \draw[accento, densely dashed, thick] (10,-0.25) -- (10,1.05);
 \node[text=accento, above, align=center] at (10,1.05) {tetto: \parametro{tetto_min} min\\(\parametro{tetto_min_f6_e_w2} per F6 e W2)};
-\draw[decorate, decoration={brace, amplitude=4pt, mirror}, grigiotesto] (0,-0.75) -- node[below=3pt, etichetta] {escluso dalle statistiche} (1,-0.75);
+\draw[decorate, decoration={brace, amplitude=4pt, mirror}, grigiotesto] (0,-0.75) -- node[below=3pt, etichetta] {riscaldamento, escluso} (0.5,-0.75);
 \end{tikzpicture}
-\caption{Struttura di un run. La durata tipica è di 5--6 minuti; il tetto vale solo quando il ripristino tarda.}
+\caption{Struttura di un run. La durata tipica, reset compreso, è di 4--6 minuti (circa 12 sotto W2); il tetto vale solo quando il ripristino tarda.}
 \label{fig:run}
 \end{figure}
 
 \begin{enumerate}
   \item \textbf{Reset.} Coda vuota, tabelle ripulite, pod ricreati nello stato iniziale e pronti, topologia di V4 e numero di worker di V5 verificati. Se una condizione non è soddisfatta il run non parte.
-  \item \textbf{Riscaldamento.} Un minuto di carico, escluso dalle statistiche.
+  \item \textbf{Riscaldamento.} \parametro{riscaldamento_min}~minuti di carico, esclusi dalle statistiche. La durata viene dalla misura della fase F4 (D0027).
   \item \textbf{Riferimento.} Un minuto di carico senza guasti, che fornisce i valori di confronto del run.
-  \item \textbf{Guasto.} Iniettato al minuto 2, in un istante registrato al millisecondo.
-  \item \textbf{Osservazione.} Fino al ripristino più 2 minuti, con un tetto di \parametro{tetto_min} minuti per run. Il tetto è di \parametro{tetto_min_f6_e_w2} minuti per il guasto F6, perché Kubernetes attende alcuni minuti prima di ricollocare i pod di un nodo perso, e per i run sotto W2: con un solo worker, dopo un picco di \parametro{w2_durata_picco_s}~s la coda si svuota in circa 8 minuti, e il run dura circa 13 minuti. Sotto W2 il ``guasto'' del grafico è l'inizio del picco.
+  \item \textbf{Guasto.} Iniettato al minuto \parametro{guasto_al_minuto}, in un istante registrato al millisecondo.
+  \item \textbf{Osservazione.} Fino al ripristino più 2 minuti, con un tetto di \parametro{tetto_min} minuti per run. Il tetto è di \parametro{tetto_min_f6_e_w2} minuti per il guasto F6, perché Kubernetes attende alcuni minuti prima di ricollocare i pod di un nodo perso, e per i run sotto W2: con un solo worker, dopo un picco di \parametro{w2_durata_picco_s}~s la coda si svuota in circa 8 minuti, e il run dura circa 12 minuti. Sotto W2 il ``guasto'' del grafico è l'inizio del picco.
   \item \textbf{Esportazione.} Log del client, ordini salvati, eventi di Kubernetes e metriche di Prometheus vengono salvati in \texttt{data/<ambiente>/<run-id>/} prima del run successivo.
 \end{enumerate}
 
-I run \textbf{senza guasti} (carichi W1 e W3) non hanno un ripristino da attendere: durano 5 minuti fissi, cioè riscaldamento, riferimento e 3 minuti di osservazione.
+I run \textbf{senza guasti} (carichi W1 e W3) non hanno un ripristino da attendere: durano \parametro{senza_guasti_min} minuti fissi, cioè riscaldamento, riferimento e 3 minuti di osservazione.
 
 Il carico segue un \textbf{modello aperto}: le richieste partono a ritmo fisso anche quando il sistema rallenta. Con un modello chiuso il generatore smetterebbe di inviare proprio durante il guasto, nascondendo il problema (\textit{coordinated omission}).
 

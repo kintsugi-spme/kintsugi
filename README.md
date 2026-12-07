@@ -105,7 +105,7 @@ Un solo programma Python (FastAPI) e una sola immagine Docker, che parte come AP
 
 - **Iniezione realistica:** `SIGKILL` e `SIGSTOP` inviati dal nodo, non `kubectl delete pod` (che è una terminazione ordinata).
 - **Carico a modello aperto** (W1 costante, W2 picco, W3 sovraccarico), per evitare la *coordinated omission*.
-- **<!-- num:run_totali -->220<!-- /num --> run** in ordine casuale (circa <!-- num:ore_campagna_circa -->22<!-- /num --> ore di macchina), con reset verificato prima di ogni run.
+- **<!-- num:run_totali -->220<!-- /num --> run** in ordine casuale (circa <!-- num:ore_campagna_circa -->23<!-- /num --> ore di macchina), con reset verificato prima di ogni run.
 
 | Ambiente | Infrastruttura |
 |---|---|

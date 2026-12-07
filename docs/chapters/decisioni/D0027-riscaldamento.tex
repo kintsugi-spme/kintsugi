@@ -1,0 +1,28 @@
+\begin{decisione}{D0027}{Quanto durano riscaldamento e riferimento di un run}{Proposta}{07/12/2026}
+
+\contesto
+Il 02/11 si è deciso di tenere un minuto di riscaldamento, escluso dalle statistiche, e un minuto di riferimento, e di rivederli dopo la fase F4, quando si fosse visto in quanti secondi il sistema si stabilizza dopo il reset (issue \#132). La misura del 07/12, sui 18 run validi delle issue \#131, \#129 e \#130 (\texttt{analysis/stabilita.py}, a finestre di 5 secondi; metodo e numeri nel diario), dice che i tempi sono come quelli del minuto di riferimento già nei primi 5 secondi di carico sotto W1 e dopo i primi 5 sotto W2.
+
+\scelta
+\begin{itemize}
+  \item \textbf{Riscaldamento di 30 secondi} (\texttt{run.riscaldamento\_min}, \parametro{riscaldamento_min} minuti), per tutti i run, in locale e su AWS: con strutture diverse i confronti non reggono. Il riferimento resta di un minuto.
+  \item \textbf{Tutto il resto si sposta di 30 secondi:} il guasto al minuto \parametro{guasto_al_minuto}, l'inizio del picco di W2 allo stesso istante, i run senza guasti di \parametro{senza_guasti_min} minuti.
+  \item Trenta secondi e non meno: sono sei volte il tempo più lungo visto in quei run (5~s), e lasciano un margine per AWS, dove la stabilità non è ancora misurata.
+\end{itemize}
+
+Le alternative scartate:
+\begin{itemize}
+  \item \emph{tenere un minuto}: più margine per AWS, ma circa 2 ore di campagna in più che le misure non chiedono;
+  \item \emph{accorciare anche il riferimento}: con W1, \parametro{w1_ritmo_ordini_s} ordini al secondo, un minuto sono circa 1600 ordini e il 99° percentile poggia su circa 16; dimezzandolo, su 8;
+  \item \emph{accorciare i 2 minuti di osservazione dopo il ripristino}: è lì che si vede se il sistema resta stabile.
+\end{itemize}
+
+\conseguenze
+\begin{itemize}
+  \item La campagna costa circa \parametro{ore_campagna_circa} ore di macchina, reset, cambi di versione e run di controllo compresi.
+  \item Prima dei run su AWS la stabilità si misura di nuovo con \texttt{analysis/stabilita.py} sulle prime prove: se servono più di 30 secondi questa decisione si riapre, per tutti i run.
+  \item I run fatti fin qui hanno la struttura di prima: sono prove e non entrano nella campagna. L'analisi usa i tempi scritti nel loro \texttt{meta.json}, così rileggerli dà gli stessi numeri.
+  \item Le previsioni non cambiano.
+\end{itemize}
+
+\end{decisione}
