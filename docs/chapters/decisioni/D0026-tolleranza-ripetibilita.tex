@@ -1,0 +1,28 @@
+\begin{decisione}{D0026}{Quando due run danno lo stesso risultato: 10\% sulle mediane, 1~s più l'incertezza sul fermo}{Proposta}{03/12/2026}
+
+\contesto
+Il piano chiede, per la fase F4, che il banco di prova dia lo stesso risultato due volte, anche con un run con guasto in mezzo (criterio 1), e dice solo «per esempio 10\% sulla mediana». Non dice su quali grandezze né come trattare il fermo, che si misura in secondi e ha un'incertezza scritta in \texttt{guasto.json}: l'istante del guasto sta tra il primo comando e la conferma, e il fermo misurato può essere più lungo del vero al più di \texttt{incertezza\_s} (\texttt{harness/faults/arresto.py}). La stessa tolleranza serve a D0025, per confrontare i run di controllo dei blocchi (issue \#131).
+
+\scelta
+\begin{itemize}
+  \item \textbf{Run senza guasto: le mediane, entro il 10\%.} Si confrontano la mediana del tempo end-to-end e la mediana della latenza del client nel minuto di riferimento, calcolate come in \texttt{risultati.csv} (\texttt{analysis/risultati.py}). La differenza si misura in rapporto alla media dei due valori, $|a-b| / \tfrac{a+b}{2}$, così non dipende da quale run viene prima. Il limite è \texttt{ripetibilita.tolleranza\_mediane\_percentuale} (10).
+  \item \textbf{Run con guasto: il fermo, entro 1~s più le due incertezze.} Si confrontano il fermo dell'accettazione e quello del completamento. La differenza $|a-b|$ deve stare entro \texttt{ripetibilita.tolleranza\_fermo\_s} (1~s) più la somma delle due \texttt{incertezza\_s}. Un secondo perché è circa tre volte la differenza più grande vista finora tra due fermi dell'accettazione con F1 su V2 sotto W1: 0,07~s tra i tre run con F1 della sequenza del 04/12 (0,236, 0,302 e 0,229~s), 0,29~s mettendo dentro anche il run di prova del 27/11 (0,518~s). Non copre una richiesta che fallisce per caso nei secondi dopo il ripristino. Il ripristino è il primo istante da cui seguono 5 secondi disponibili, e un secondo lo è se riesce almeno il 99\% delle sue richieste: con W1, 27 ordini al secondo, una sola richiesta fallita lo rende non disponibile e sposta il ripristino subito dopo di lei, fino a 5~s più tardi. Allora il confronto dice che i due run non sono ripetibili, ed è giusto: è rumore del banco di prova, e la prova deve vederlo. Se un run torna disponibile e l'altro no, i due run non sono ripetibili.
+  \item \textbf{Solo run validi, della stessa configurazione.} Un run scartato dai criteri di validità non dice nulla sulla ripetibilità: il confronto non si fa.
+  \item \textbf{La prova del criterio 1} è la sequenza su V2 sotto W1, uno dopo l'altro: senza guasti, F1, senza guasti, F1, F1 (\texttt{harness/campagna/sequenza.py}). Il primo e il terzo run (con un guasto in mezzo, quindi il reset) si confrontano sulle mediane, il quarto e il quinto sul fermo (\texttt{analysis/ripetibilita.py}).
+\end{itemize}
+
+Le alternative scartate:
+\begin{itemize}
+  \item \emph{10\% anche sul fermo}: con il fermo di F1 su V2 intorno al mezzo secondo (un run di prova del 27/11: 0,518~s) il 10\% sono circa 50~ms, poco più della distanza tra due richieste di W1 (37~ms): una richiesta in più o in meno basterebbe a far risultare diversi due run uguali;
+  \item \emph{il punto medio dell'incertezza} invece del limite: non si sa dove cade l'istante vero, e la regola di \texttt{arresto.py} è già quella di prendere il limite;
+  \item \emph{confrontare anche i conteggi} (ordini falliti, persi): con F1 su V2 sono pochi, e una o due richieste di differenza darebbero scarti percentuali grandi senza dire nulla del banco.
+\end{itemize}
+
+\conseguenze
+\begin{itemize}
+  \item Due run entro la tolleranza dicono che il banco non è instabile in modo evidente, non che è stabile: sono pochi per dirlo. La campagna, con le sue 10 ripetizioni per configurazione e i run di controllo, lo dirà meglio.
+  \item I run di controllo dei blocchi (D0025) si confrontano con \texttt{analysis/ripetibilita.py} sulle mediane; per ora il confronto si lancia a mano, coppia per coppia.
+  \item Se la sequenza non sta nella tolleranza, prima di chiudere M4 si cerca la causa e si corregge il banco; la tolleranza non si allarga per far passare la prova.
+\end{itemize}
+
+\end{decisione}

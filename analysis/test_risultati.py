@@ -60,7 +60,8 @@ def run_finto(cartella, *, guasto=None, durata_s=300, ritmo=10, fermo_s=(), stat
         if nome not in senza:
             scrivi_csv(cartella / nome, intestazione, righe)
     if guasto and "guasto.json" not in senza:
-        (cartella / "guasto.json").write_text(json.dumps({"ts_guasto": iso(fermo_s[0]), "ts_nodo": iso(fermo_s[0] + sfasamento_s)}))
+        (cartella / "guasto.json").write_text(json.dumps({"ts_guasto": iso(fermo_s[0]), "ts_nodo": iso(fermo_s[0] + sfasamento_s),
+                                                          "incertezza_s": 0.004}))
     if worker is not None:
         scrivi_csv(cartella / "prometheus.csv", ["ts", "metrica", "etichette", "valore"],
                    [[iso(t), risultati.WORKER_PRONTI, "deployment=worker;namespace=default", v] for t, v in worker]

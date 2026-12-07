@@ -16,6 +16,7 @@
 #   make togli      toglie la versione accesa, dati compresi; il cluster, l'operatore, KEDA e l'osservabilità restano
 #   make giu        cancella il cluster
 #   make verifica   i criteri di F3 (issue #86): V1-V3 funzionano e un crash F1 dà fermo e ripristino con i millisecondi
+#   make verifica-m4   i cinque criteri di F4 (issue #133): ripetibilità, ritmo nei guasti, F1 su V2, V4 e V5, capacità dei worker
 #   make reset VERSIONE=v2   riporta la versione accesa allo stato iniziale e lo verifica (V1-V5; issue #121)
 #   make run VERSIONE=V2 GUASTO=F1 CARICO=W1 RITMO=20   un run completo, dal reset all'analisi (V1-V5; issue #122)
 #
@@ -171,6 +172,13 @@ giu:
 verifica:
 	PYTHON=$(PYTHON) ./verifica-m3.sh
 
+# Verifica dei criteri di F4 (harness/campagna/verifica_m4.py, issue #133): circa un'ora, solo sul MacBook M5 (D0013).
+# I file vanno in data/verifica-m4-<ora>/, con il riassunto per il diario in verifica-m4.md. Serve PyYAML.
+#   make verifica-m4                     tutti i criteri
+#   make verifica-m4 CRITERI=1,3         solo alcuni
+verifica-m4:
+	$(PYTHON) ../../harness/campagna/verifica_m4.py $(if $(CRITERI),--criteri $(CRITERI))
+
 # Reset prima di un run (harness/reset/reset.py, issue #121): la versione resta accesa, ma torna allo stato iniziale
 # (tabelle e code vuote, pod ricreati, nessun ritardo di Toxiproxy) e lo verifica: V1, V2, V3, V4a, V4s e V5 (in V4 il
 # cluster del database si ricrea, circa 40 s; in V5 lo ScaledObject di KEDA, con i worker al minimo). Serve PyYAML.
@@ -189,4 +197,4 @@ run:
 		$(if $(GUASTO),--guasto $(GUASTO)) $(if $(RITMO),--ritmo $(RITMO)) $(if $(MU1),--mu1 $(MU1)) \
 		$(if $(RIPETIZIONE),--ripetizione $(RIPETIZIONE)) $(if $(WORKER),--worker $(WORKER))
 
-.PHONY: immagine cluster controlla prova $(VERSIONI) cnpg keda osservabilita togli giu verifica reset run
+.PHONY: immagine cluster controlla prova $(VERSIONI) cnpg keda osservabilita togli giu verifica verifica-m4 reset run
