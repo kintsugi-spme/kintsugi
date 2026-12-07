@@ -50,6 +50,12 @@ campagna:
   run_di_controllo: "W1 V2"              # all'inizio di ogni blocco, fuori dalla matrice e da run_totali (ripetizione 0)
   tentativi_massimi: 3                   # un run non valido torna in fondo alla coda; al terzo tentativo dello stesso run la campagna si ferma
 
+# Quando due run della stessa configurazione danno «lo stesso risultato» (D0026, issue #131): la sequenza di
+# harness/campagna/sequenza.py e i run di controllo dei blocchi (D0025), confrontati con analysis/ripetibilita.py.
+ripetibilita:
+  tolleranza_mediane_percentuale: 10     # senza guasto: mediane end-to-end e latenza del client del minuto di riferimento, |a-b| / media(a,b)
+  tolleranza_fermo_s: 1                  # con un guasto: |a-b| dei due fermi, più le due incertezze di guasto.json; 1 s = circa 3 volte la differenza più grande vista tra due fermi di F1 su V2 (0,29 s, D0026)
+
 # Stima scritta a mano: circa 5-6 minuti per run e circa 13 minuti per i 10 run di V3 con
 # 1 worker sotto W2. Il reset tra un run e l'altro non è contato: si misura in F4.
 ore_campagna_circa: 22
