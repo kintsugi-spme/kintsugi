@@ -18,6 +18,7 @@ resources:
 # Il PostgreSQL della base (Deployment, Service e volume) lascia il posto al cluster di CloudNativePG.
 patches:
   - path: api.yaml
+  - path: toxiproxy.yaml  # Toxiproxy rinuncia presto a un database che non risponde (#129)
   - patch: |-
       $patch: delete
       apiVersion: apps/v1

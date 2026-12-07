@@ -332,8 +332,8 @@ def test_v4_primario_sul_nodo_sbagliato_e_segnalato():
 
 
 @pytest.mark.parametrize("versione, righe, problema", [
-    (V4S, "streaming|async", "la replica è async, in V4S deve essere sincrona"),
-    (V4A, "streaming|quorum", "la replica è quorum, in V4A deve essere asincrona"),
+    (V4S, "streaming|async", "la replica è async, in V4s deve essere sincrona"),
+    (V4A, "streaming|quorum", "la replica è quorum, in V4a deve essere asincrona"),
     (V4A, "", "il primario ha 0 standby collegati, ne servono 1"),
     (V4S, "catchup|quorum", "uno standby è nello stato catchup, ne serve streaming"),
 ])

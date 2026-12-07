@@ -152,8 +152,7 @@ def ritmo_e_mu1(r: RunDelPiano, parametri: dict) -> tuple[float | None, float | 
 
 def piano_di_run(r: RunDelPiano, parametri: dict) -> "modulo_run.Piano":
     ritmo, mu1 = ritmo_e_mu1(r, parametri)
-    # Maiuscole come le scrive --versione di run.py (V4A): la cartella del run si cerca con piano.id.
-    return modulo_run.Piano(r.versione.upper(), r.carico, r.guasto, r.ripetizione, ritmo, mu1, parametri["run"],
+    return modulo_run.Piano(r.versione, r.carico, r.guasto, r.ripetizione, ritmo, mu1, parametri["run"],
                             float(parametri["tempi"]["soglia_secondo_disponibile_percentuale"]),
                             float(parametri["tempi"]["timeout_client_s"]), worker_della_variante(r.variante))
 

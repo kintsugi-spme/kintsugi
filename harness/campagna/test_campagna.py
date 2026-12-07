@@ -164,7 +164,7 @@ def test_la_versione_passa_a_run_py_in_maiuscolo_come_nel_nome_della_cartella():
     # run.py mette in maiuscolo --versione (V4A) e la cartella del run finisce con piano.id: con «V4a» la campagna
     # non troverebbe la cartella del run appena fatto.
     r = campagna.RunDelPiano(1, "g", "F4 V4a", 1, *campagna.leggi_configurazione("F4 V4a"))
-    assert campagna.piano_di_run(r, parametri()).id == "V4A-F4-W1-r1"
+    assert campagna.piano_di_run(r, parametri()).id == "V4a-F4-W1-r1"
 
 
 def test_quello_che_run_py_non_fa_ancora_si_dice_con_il_motivo():

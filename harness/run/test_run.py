@@ -384,7 +384,7 @@ def test_meta_ha_commit_computer_configurazione_e_parametri(tmp_path):
     (piano(guasto="F7", versione="V3"), "non si fa su V3"),
     (piano(versione="V6"), "scegli tra V1, V2, V3, V4a, V4s e V5"),
     (piano("F1", versione="V5"), "non si fa su V5"),
-    (piano("F1", versione="V4A"), "non si fa su V4A"),
+    (piano("F1", versione="V4a"), "non si fa su V4a"),
     (run.Piano("V2", "W1", "F1", 1, None, None, RUN, 99, 2.0), "vuole --ritmo"),
     (run.Piano("V3", "W2", None, 1, None, None, RUN, 99, 2.0), "vuole --mu1"),
 ])
@@ -395,9 +395,15 @@ def test_un_piano_che_non_ha_senso_e_rifiutato(p, motivo):
 
 def test_piani_validi():
     for p in (piano(), piano("F4", versione="V3"), piano("F2", versione="V3"), piano("F5"), piano("F7"), piano(None, "W2", "V3"),
-              piano("F4", versione="V4A"), piano("F4", versione="V4S"), piano(None, versione="V4S"),
+              piano("F4", versione="V4a"), piano("F4", versione="V4s"), piano(None, versione="V4s"),
               piano(None, "W2", "V5")):
         run.controlla_piano(p)
+
+
+@pytest.mark.parametrize("digitato, scritto", [
+    ("v4a", "V4a"), ("V4A", "V4a"), ("v4S", "V4s"), ("v2", "V2"), ("v5", "V5"), ("V9", "V9")])
+def test_la_versione_si_scrive_come_nella_matrice(digitato, scritto):
+    assert run.nome_versione(digitato) == scritto
 
 
 def test_il_tetto_e_piu_lungo_per_w2_e_per_f6():

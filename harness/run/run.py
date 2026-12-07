@@ -95,11 +95,17 @@ CPU_ALTA_A_RIPOSO = 4  # il codice di uscita quando il run non parte per la CPU 
 # guasto -> (script in harness/faults, versioni in cui ha senso)
 GUASTI = {
     "F1": ("arresto", {"V1", "V2", "V3"}), "F2": ("arresto", {"V3"}), "F3": ("arresto", {"V3"}),
-    "F4": ("arresto", {"V1", "V2", "V3", "V4A", "V4S"}), "F5": ("latenza", {"V2", "V3"}), "F7": ("arresto", {"V2"}),
+    "F4": ("arresto", {"V1", "V2", "V3", "V4a", "V4s"}), "F5": ("latenza", {"V2", "V3"}), "F7": ("arresto", {"V2"}),
 }
-VERSIONI = ("V1", "V2", "V3", "V4A", "V4S", "V5")  # maiuscole come le scrive --versione
+VERSIONI = ("V1", "V2", "V3", "V4a", "V4s", "V5")  # scritte come nella matrice di config/parametri.yaml
 
 Richiesta = tuple[float, bool, float]  # come in analysis/fermo.py
+
+
+def nome_versione(testo: str) -> str:
+    """La versione come la scrive la matrice, comunque la si digiti (v4A → V4a), così nome del run, meta.json e
+    risultati.csv usano un modo solo; se non è una versione, com'è."""
+    return next((v for v in VERSIONI if v.lower() == testo.lower()), testo)
 
 
 class ErroreRun(RuntimeError):
@@ -695,7 +701,7 @@ def id_del_run(piano: Piano, ora: datetime) -> str:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("--versione", required=True, type=str.upper, choices=VERSIONI)
+    parser.add_argument("--versione", required=True, type=nome_versione, choices=VERSIONI)
     parser.add_argument("--worker", type=int, default=None,
                         help="solo V3: worker fissi al posto di versioni.worker_v3 (le varianti 1 e 10 worker, D0025)")
     parser.add_argument("--carico", required=True, type=str.upper, choices=["W1", "W3", "W2"])

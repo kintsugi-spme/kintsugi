@@ -99,6 +99,7 @@ sonde:
 guasti:
   f5_latenza_ms: 75                      # ritardo aggiunto a ogni risposta del database (Toxiproxy); 200 fino al 27/11, 100 fino al 30/11 (D0021)
   f5_durata_s: 60                        # per quanto tempo
+  v4_toxiproxy_ritentativi_connessione: 1  # solo V4 (#129): quante volte Linux ritenta una connessione di Toxiproxy senza risposta (tcp_syn_retries); con 1 rinuncia dopo circa 3 s, non 127
 
 # --- Osservabilità (D0019) ------------------------------------------------------------
 # Prometheus non misura il fermo (lo si calcola dal log del client e dal database): serve a vedere coda,

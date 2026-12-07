@@ -234,7 +234,7 @@ def controlla_replica(righe: str, versione: Versione) -> list[str]:
         if stato != "streaming":
             problemi.append(f"uno standby è nello stato {stato}, ne serve streaming")
         if tipo not in tipi:
-            problemi.append(f"la replica è {tipo}, in {versione.nome.upper()} deve essere {versione.replica}")
+            problemi.append(f"la replica è {tipo}, in {versione.nome.capitalize()} deve essere {versione.replica}")
     return problemi
 
 

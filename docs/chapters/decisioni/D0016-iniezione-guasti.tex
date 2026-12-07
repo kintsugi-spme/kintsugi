@@ -8,6 +8,8 @@ Spegnimento brusco per simulare un crash, congelamento per simulare un blocco, e
 
 \textbf{Eccezione per V4:} se nella fase F4 il guasto F4 non fa partire il failover, solo su V4 si cancella il pod del primario in modo forzato (\texttt{kubectl delete pod -{}-force -{}-grace-period=0}). L'effetto va verificato prima della campagna. Il guasto non è più identico a quello di V2, e la differenza si dichiara nel report.
 
+\textbf{Aggiornamento del 07/12/2026 (issue \#129).} La verifica ha mostrato che la sola cancellazione forzata non è un crash: PostgreSQL riceve un tempo di chiusura, continua a rispondere per circa 2~s e in una prova si è spento con ordine, liberando il lucchetto che dice chi è il primario (promozione dopo 2~s invece di 17--19~s). Il guasto F4 di V4 diventa quindi: \texttt{SIGKILL} al gestore dell'istanza del primario, inviato dalla macchina simulata come negli altri guasti, e subito dopo la cancellazione forzata del pod, che serve solo a impedire il riavvio sul posto. Con il pod cancellato Toxiproxy può restare bloccato per circa due minuti su un tentativo di connessione senza risposta: in V4, e solo in V4, un contenitore di avvio privilegiato fa ritentare a Linux la connessione \parametro{v4_toxiproxy_ritentativi_connessione} volta invece di 6.
+
 \conseguenze
 Guasti realistici ed esperimenti indipendenti tra loro.
 

@@ -12,15 +12,17 @@ principale di quel container (PostgreSQL, RabbitMQ, l'API o un worker). Toxiprox
 ha un altro selettore e un altro container (#93).
 
 **Il guasto F4 in V4** (database replicato da CloudNativePG, #129). Il capitolo «Guasti» chiede il SIGKILL al
-processo principale del pod del primario, il gestore dell'istanza. Provato su V4a il 04/12 (diario
-`2026-12-04-v4-failover.md`): il container riparte nello stesso pod in circa 1 s e il primario resta lo stesso,
-cioè il failover non parte. Si applica quindi l'eccezione di D0016: se nel cluster c'è un primario di
-CloudNativePG, il guasto F4 cancella il suo pod senza attesa di chiusura (`kubectl delete pod --force
---grace-period=0`), e lo script aspetta che l'operatore promuova lo standby e che il cluster torni «sano» (il
-vecchio primario rientra come standby). In `guasto.json` ci sono `metodo` (l'eccezione), il primario di prima e
-quello di dopo con i loro nodi, e quando la promozione e il cluster sano sono stati visti (letti ogni 0,5 s: in
-ritardo sul vero di al massimo una lettura). Il comando parte dal computer: `ts_guasto` e `ts_conferma` sono prima
-e dopo `kubectl delete`, `ts_nodo` è l'orologio del nodo del primario letto subito prima.
+processo principale del pod del primario, il gestore dell'istanza. Da solo non basta: il container riparte nello
+stesso pod in circa 1 s e il failover non parte (provato su V4a il 04/12). Si applica quindi l'eccezione di D0016:
+dopo il SIGKILL, mandato dal nodo come negli altri guasti, il pod del primario si cancella subito in modo forzato
+(`kubectl delete pod --force --grace-period=0`), così non riparte sul posto. La sola cancellazione, usata fino al
+07/12, non è un crash: PostgreSQL riceve un tempo di chiusura, continua a rispondere per circa 2 s e a volte si
+spegne con ordine, liberando il lucchetto del primario (diario `2026-12-04-v4-failover.md`). Lo script aspetta poi
+che l'operatore promuova lo standby e che il cluster torni «sano» (il vecchio primario rientra come standby).
+In `guasto.json` ci sono `metodo`, il primario di prima e quello di dopo con i loro nodi, `cancellazione_dopo_s`
+(quanto dopo il kill è tornato il comando di cancellazione) e quando la promozione e il cluster sano sono stati
+visti (letti ogni 0,5 s: in ritardo sul vero di al massimo una lettura). `ts_guasto` e `ts_conferma` sono prima e
+dopo il kill, come negli altri guasti.
 
 Il segnale parte dal nodo di kind (`docker exec` nel suo container) e non con `kubectl delete pod`,
 che è una terminazione ordinata e non un guasto (D0016). Dentro il container il processo ha PID 1 e
@@ -90,8 +92,8 @@ GUASTI = {g.nome: g for g in [
 ]}
 
 SELETTORE_PRIMARIO = "cnpg.io/cluster=db,cnpg.io/instanceRole=primary"  # V4: il pod del primario di CloudNativePG
-METODO_V4 = ("cancellazione forzata del pod del primario (kubectl delete pod --force --grace-period=0): "
-             "eccezione di D0016, il SIGKILL al gestore dell'istanza non fa partire il failover")
+METODO_V4 = ("SIGKILL al gestore dell'istanza del primario e subito cancellazione forzata del pod (kubectl delete pod "
+             "--force --grace-period=0), perché non riparta nello stesso pod: eccezione di D0016")
 SANO = "Cluster in healthy state"  # la fase del cluster di CloudNativePG con tutte le istanze pronte
 
 
@@ -270,23 +272,9 @@ def aspetta_riavvio(kubectl, bersaglio: Bersaglio, attesa_s: float, pausa_s: flo
         dormi(pausa_s)
 
 
-def cancella_primario(kubectl, shell, pod: str, orologio=time.time) -> dict:
-    """V4: cancella il pod del primario senza attesa di chiusura. Gli istanti come in `manda_segnale`: `prima` e
-    `dopo` il comando sul computer, `nodo` e `nodo_fine` dall'orologio del nodo del primario, subito prima e subito
-    dopo (qui il comando parte dal computer, non dal nodo)."""
-    risposta = shell.comando("date +%s.%N")
-    try:
-        nodo = float(risposta)
-    except ValueError:
-        raise ErroreGuasto(f"l'orologio del nodo non si legge ({risposta!r}): il primario non è stato toccato") from None
-    prima = orologio()
+def cancella_pod(kubectl, pod: str) -> None:
+    """Toglie il pod senza attesa di chiusura e senza aspettare che sparisca."""
     kubectl(["delete", "pod", pod, "--force", "--grace-period=0", "--wait=false"])
-    dopo = orologio()
-    try:
-        nodo_fine = float(shell.comando("date +%s.%N"))
-    except (ValueError, ErroreGuasto):
-        nodo_fine = nodo  # il guasto c'è stato: l'istante che serve (ts_nodo) è già letto
-    return {"prima": prima, "dopo": dopo, "nodo": nodo, "nodo_fine": nodo_fine}
 
 
 def aspetta_failover(kubectl, vecchio: str, attesa_s: float, pausa_s: float = 0.5, orologio=time.monotonic,
@@ -314,25 +302,37 @@ def aspetta_failover(kubectl, vecchio: str, attesa_s: float, pausa_s: float = 0.
 
 def provoca_failover(kubectl, apri_shell, primari: dict, nome: str | None, attesa_s: float, scrivi,
                      orologio=time.time, ora=time.time, alle: float | None = None, dormi=time.sleep) -> dict:
-    """Il guasto F4 in V4 (eccezione di D0016): cancella il pod del primario e aspetta il failover."""
+    """Il guasto F4 in V4: SIGKILL al gestore dell'istanza del primario, subito dopo cancella il suo pod (eccezione di
+    D0016) e aspetta il failover. Shell e PID si preparano prima, come in `provoca`. Se il kill non parte, il pod non si
+    cancella; se la cancellazione fallisce, guasto.json ha comunque l'istante del kill."""
     vivi = [p for p in primari.get("items", []) if not p["metadata"].get("deletionTimestamp")]
     if len(vivi) != 1:
         raise ErroreGuasto(f"in V4 serve un primario da colpire, ce ne sono {len(vivi)}")
-    p = vivi[0]
-    bersaglio = {"pod": p["metadata"]["name"], "pod_uid": p["metadata"]["uid"], "nodo": p["spec"]["nodeName"],
-                 "ruolo": "primario"}
-    if nome is not None and nome != bersaglio["pod"]:
-        raise ErroreGuasto(f"in V4 il guasto F4 colpisce il primario, che è {bersaglio['pod']}, non {nome}")
-    shell = apri_shell(bersaglio["nodo"])
+    pod = vivi[0]["metadata"]["name"]
+    if nome is not None and nome != pod:
+        raise ErroreGuasto(f"in V4 il guasto F4 colpisce il primario, che è {pod}, non {nome}")
+    b = scegli_bersagli(primari, GUASTI["F4"].container, pod)[0]
+    shell = apri_shell(b.nodo)
     try:
         shell.comando("echo pronto")  # il primo comando di una shell nuova è lento: non va misurato
+        pid = pid_nel_nodo(shell, b.container_id)
+        bersaglio = {**asdict(b), "ruolo": "primario", "pid_nel_nodo": pid, "processo": nome_del_processo(shell, pid)}
         if alle is not None:
             dormi(max(0.0, alle - orologio()))
-        istante = cancella_primario(kubectl, shell, bersaglio["pod"], orologio)
+        istante = manda_segnale(shell, [(pid, b.container_id)], GUASTI["F4"].segnale, orologio)
+        errore_cancellazione = None
+        try:
+            cancella_pod(kubectl, pod)  # subito: dopo circa 1 s Kubernetes riavvierebbe il container sul posto
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as errore:
+            errore_cancellazione = f"il pod {pod} non si è cancellato: {getattr(errore, 'stderr', None) or errore}"
+        cancellato = orologio()
     finally:
         shell.chiudi()
-    resoconto = resoconto_del_kill(GUASTI["F4"], [bersaglio], [istante])
-    dati = {"guasto": "F4", "metodo": METODO_V4, **{k: v for k, v in resoconto.items() if k != "segnale"}}
+    dati = {**resoconto_del_kill(GUASTI["F4"], [bersaglio], [istante]), "metodo": METODO_V4,
+            "cancellazione_dopo_s": round(cancellato - istante["prima"], 3)}
+    if errore_cancellazione:
+        scrivi({**dati, "failover": False, "errore": errore_cancellazione})
+        raise ErroreGuasto(errore_cancellazione)
     scrivi(dati)
 
     def promosso(primario: str, quando: float) -> None:
@@ -478,7 +478,7 @@ def main() -> None:
 
     if "metodo" in risultato:  # F4 in V4
         b = risultato["bersagli"][0]
-        print(f"F4 su V4, {risultato['metodo']}: {b['pod']} su {b['nodo']} alle {risultato['ts_guasto']}, incertezza "
+        print(f"F4 su V4, {risultato['metodo']}: {b['pod']} ({b['processo']}) su {b['nodo']} alle {risultato['ts_guasto']}, incertezza "
               f"{risultato['incertezza_s'] * 1000:.1f} ms; nuovo primario {risultato['primario_dopo']} su "
               f"{risultato['nodo_primario_dopo']} dopo {risultato['promozione_vista_dopo_s']:.1f} s, cluster sano dopo "
               f"{risultato['cluster_sano_dopo_s']:.1f} s; scritto {file}")

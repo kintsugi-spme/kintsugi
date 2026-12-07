@@ -389,21 +389,27 @@ def test_da_riga_di_comando_un_alle_sbagliato_esce_con_un_messaggio_non_con_una_
     assert not (tmp_path / "guasto.json").exists()  # non si è toccato niente
 
 
-# F4 in V4 (#129): niente SIGKILL, si cancella il pod del primario di CloudNativePG (eccezione di D0016).
+# F4 in V4 (#129): SIGKILL al gestore dell'istanza del primario e subito cancellazione forzata del pod (D0016).
 F4 = arresto.GUASTI["F4"]
 CANCELLA = ["delete", "pod", "db-1", "--force", "--grace-period=0", "--wait=false"]
 
 
 def istanza(nome, nodo):
-    return {"metadata": {"name": nome, "uid": f"uid-{nome}"}, "spec": {"nodeName": nodo}}
+    return pod(nome, uid=f"uid-{nome}", nodo=nodo, container="postgres")
 
 
 def cluster(primario, fase="Failing over", pronte=1):
     return {"status": {"currentPrimary": primario, "phase": fase, "instances": 2, "readyInstances": pronte}}
 
 
-def failover_finto(*stati):
-    """kubectl di V4: db-1 è il primario su dati; il cluster passa per `stati`, in ordine (l'ultimo resta)."""
+def shell_v4(kill=None):
+    """La shell nel nodo del primario: pronta, il PID del container, il nome del processo, l'esito del kill."""
+    return ShellFinta("pronto", "4242", "manager", kill or f"ok {GUASTO + 0.001:.9f} {GUASTO + 0.0011:.9f}")
+
+
+def failover_finto(*stati, shell=None, cancellazione=None):
+    """kubectl di V4: db-1 è il primario su dati; il cluster passa per `stati`, in ordine (l'ultimo resta). Con
+    `shell` si annota quanti comandi aveva ricevuto al momento della cancellazione."""
     chiamate, stati = [], list(stati)
 
     def kubectl(parametri):
@@ -411,6 +417,10 @@ def failover_finto(*stati):
         if parametri == ["get", "pods", "-l", arresto.SELETTORE_PRIMARIO, "-o", "json"]:
             return json.dumps({"items": [istanza("db-1", "kintsugi-worker")]})
         if parametri == CANCELLA:
+            if shell is not None:
+                chiamate.append(["comandi nel nodo prima della cancellazione", len(shell.comandi)])
+            if cancellazione is not None:
+                raise cancellazione
             return 'pod "db-1" force deleted\n'
         if parametri[:3] == ["get", "cluster", "db"]:
             return json.dumps(stati.pop(0) if len(stati) > 1 else stati[0])
@@ -420,33 +430,36 @@ def failover_finto(*stati):
     return kubectl, chiamate
 
 
-def test_f4_su_v4_cancella_il_primario_e_aspetta_promozione_e_cluster_sano():
+def test_f4_su_v4_uccide_il_gestore_poi_cancella_il_pod_e_aspetta_il_cluster_sano():
+    shell = shell_v4()
     kubectl, chiamate = failover_finto(cluster("db-1"), cluster("db-2"), cluster("db-2", arresto.SANO, pronte=1),
-                                       cluster("db-2", arresto.SANO, pronte=2))
-    shell = ShellFinta("pronto", f"{GUASTO - 0.002:.9f}", f"{GUASTO + 0.121:.9f}")
+                                       cluster("db-2", arresto.SANO, pronte=2), shell=shell)
     nodi, scritti = [], []
     risultato = arresto.provoca(kubectl, lambda nodo: nodi.append(nodo) or shell, F4, None, attesa_s=60,
                                 scrivi=lambda d: scritti.append(dict(d)),
-                                orologio=iter([GUASTO, GUASTO + 0.12]).__next__,
-                                ora=iter([GUASTO + 19.5, GUASTO + 30.5]).__next__, dormi=lambda _: None)
-    # La shell si apre sul nodo del primario solo per il suo orologio; il pod si cancella da kubectl.
+                                orologio=iter([GUASTO, GUASTO + 0.004, GUASTO + 0.07]).__next__,
+                                ora=iter([GUASTO + 17.2, GUASTO + 28.0]).__next__, dormi=lambda _: None)
     assert nodi == ["kintsugi-worker"] and shell.chiusa
-    assert shell.comandi == ["echo pronto", "date +%s.%N", "date +%s.%N"]
-    assert chiamate.count(CANCELLA) == 1
-    assert (risultato["guasto"], risultato["metodo"]) == ("F4", arresto.METODO_V4) and "segnale" not in risultato
+    # Prima il kill nel nodo (il quarto comando), poi la cancellazione, una sola volta.
+    assert shell.comandi[-1].count("kill -KILL 4242") == 1 and ID_A in shell.comandi[-1]
+    assert chiamate.count(CANCELLA) == 1 and ["comandi nel nodo prima della cancellazione", 4] in chiamate
+    assert (risultato["guasto"], risultato["segnale"], risultato["metodo"]) == ("F4", "SIGKILL", arresto.METODO_V4)
+    # Gli istanti del guasto sono quelli del kill, come negli altri guasti, non quelli della cancellazione.
     assert risultato["ts_guasto"] == "2026-11-12T09:13:16.730+00:00"
-    assert risultato["ts_conferma"] == "2026-11-12T09:13:16.850+00:00"
-    assert risultato["incertezza_s"] == pytest.approx(0.12)
-    assert (risultato["ts_nodo"], risultato["ts_nodo_ultimo"]) == ("2026-11-12T09:13:16.728+00:00",
-                                                                   "2026-11-12T09:13:16.851+00:00")
-    assert risultato["bersagli"] == [{"pod": "db-1", "pod_uid": "uid-db-1", "nodo": "kintsugi-worker",
-                                      "ruolo": "primario"}]
+    assert risultato["ts_conferma"] == "2026-11-12T09:13:16.734+00:00"
+    assert risultato["incertezza_s"] == pytest.approx(0.004)
+    assert risultato["cancellazione_dopo_s"] == pytest.approx(0.07)
+    assert (risultato["ts_nodo"], risultato["ts_nodo_ultimo"]) == ("2026-11-12T09:13:16.731+00:00",
+                                                                   "2026-11-12T09:13:16.731+00:00")
+    b = risultato["bersagli"][0]
+    assert (b["pod"], b["nodo"], b["ruolo"], b["pid_nel_nodo"], b["processo"]) == (
+        "db-1", "kintsugi-worker", "primario", 4242, "manager")
     assert (risultato["primario_dopo"], risultato["nodo_primario_dopo"]) == ("db-2", "kintsugi-worker2")
-    assert risultato["promozione_vista_dopo_s"] == pytest.approx(19.5)
+    assert risultato["promozione_vista_dopo_s"] == pytest.approx(17.2)
     # Fase «sana» con un'istanza sola pronta non basta: il vecchio primario deve essere rientrato come standby.
     assert sum(c[:2] == ["get", "cluster"] for c in chiamate) == 4
-    assert risultato["cluster_sano_dopo_s"] == pytest.approx(30.5) and risultato["failover"] is True
-    # guasto.json si scrive subito dopo la cancellazione, poi alla promozione, poi con l'esito.
+    assert risultato["cluster_sano_dopo_s"] == pytest.approx(28.0) and risultato["failover"] is True
+    # guasto.json si scrive subito dopo il guasto, poi alla promozione, poi con l'esito.
     assert "primario_dopo" not in scritti[0] and "failover" not in scritti[1] and scritti[1]["primario_dopo"] == "db-2"
     assert scritti[-1] == risultato and len(scritti) == 3
     json.dumps(risultato)
@@ -458,14 +471,25 @@ def test_f4_su_v4_cancella_il_primario_e_aspetta_promozione_e_cluster_sano():
 ])
 def test_f4_su_v4_senza_failover_l_istante_del_guasto_resta_scritto(stati, errore, primario_dopo):
     kubectl, _ = failover_finto(*stati)
-    shell = ShellFinta("pronto", f"{GUASTO:.9f}", f"{GUASTO:.9f}")
     scritti = []
     with pytest.raises(arresto.ErroreGuasto, match=errore):
-        arresto.provoca(kubectl, lambda _: shell, F4, None, attesa_s=0.6, scrivi=lambda d: scritti.append(dict(d)),
-                        orologio=iter([GUASTO, GUASTO + 0.1]).__next__)
+        arresto.provoca(kubectl, lambda _: shell_v4(), F4, None, attesa_s=0.6, scrivi=lambda d: scritti.append(dict(d)),
+                        orologio=iter([GUASTO, GUASTO + 0.004, GUASTO + 0.07]).__next__)
     assert scritti[0]["ts_guasto"] == "2026-11-12T09:13:16.730+00:00"
     assert scritti[-1]["failover"] is False and errore in scritti[-1]["errore"]
     assert scritti[-1].get("primario_dopo") == primario_dopo
+
+
+def test_f4_su_v4_se_la_cancellazione_fallisce_l_istante_del_kill_resta_scritto():
+    rifiuto = arresto.subprocess.CalledProcessError(1, "kubectl", stderr="Forbidden")
+    kubectl, chiamate = failover_finto(cluster("db-1"), cancellazione=rifiuto)
+    scritti = []
+    with pytest.raises(arresto.ErroreGuasto, match="il pod db-1 non si è cancellato: Forbidden"):
+        arresto.provoca(kubectl, lambda _: shell_v4(), F4, None, attesa_s=10, scrivi=lambda d: scritti.append(dict(d)),
+                        orologio=iter([GUASTO, GUASTO + 0.004, GUASTO + 0.07]).__next__)
+    assert len(scritti) == 1 and scritti[0]["ts_guasto"] == "2026-11-12T09:13:16.730+00:00"
+    assert scritti[0]["failover"] is False
+    assert not any(c[:2] == ["get", "cluster"] for c in chiamate)  # non si aspetta un failover che non arriverà
 
 
 def test_f4_su_v4_non_si_colpisce_uno_standby():
@@ -476,11 +500,11 @@ def test_f4_su_v4_non_si_colpisce_uno_standby():
     assert CANCELLA not in chiamate and scritti == []
 
 
-def test_f4_su_v4_senza_l_orologio_del_nodo_il_primario_non_si_tocca():
+def test_f4_su_v4_se_il_kill_non_parte_il_pod_non_si_cancella():
     kubectl, chiamate = failover_finto(cluster("db-1"))
-    shell = ShellFinta("pronto", "")
+    shell = shell_v4(kill="fallito")
     scritti = []
-    with pytest.raises(arresto.ErroreGuasto, match="non si legge"):
+    with pytest.raises(arresto.ErroreGuasto, match="non è riuscito"):
         arresto.provoca(kubectl, lambda _: shell, F4, None, attesa_s=10, scrivi=scritti.append)
     assert CANCELLA not in chiamate and shell.chiusa and scritti == []
 
