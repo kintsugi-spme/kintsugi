@@ -75,7 +75,8 @@ def test_tutto_a_posto_tranne_v4_e_v5_che_aspettano():
     assert banco.chiamate == ["make V2", "W1-V2-r1", "F1-V2-r1", "W1-V2-r2", "F1-V2-r2", "F1-V2-r3", "make V1", "F4-V1-r1",
                               "make V3", "svuota 1", "make V3", "svuota 3", "make V3", "svuota 10"]
     assert verifica_m4.esito_complessivo(list(g.values()))[0] == 1  # V4 e V5 in attesa: M4 non passa
-    assert any("V4a" in r and "non ancora lanciabile" in r for r in g[4].righe)
+    # run.py sa già fare V4 e V5 (#129, #130): resta in attesa solo il controllo di failover e scalatura
+    assert g[4].righe[:3] == [f"{c}: run.py lo sa fare" for c in ("F4 V4a", "F4 V4s", "W2 V5")]
 
 
 def test_un_fermo_fuori_dalla_previsione_va_spiegato_ma_non_ferma():
