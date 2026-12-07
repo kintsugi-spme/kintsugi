@@ -3,9 +3,9 @@
     pytest -q harness/campagna
 """
 
-import ripetibilita
-import sequenza
+import sequenza  # prima: mette analysis/ nel percorso, per ripetibilita
 from campagna import Esecutore, Esito
+from sequenza import ripetibilita
 from test_campagna import parametri
 
 

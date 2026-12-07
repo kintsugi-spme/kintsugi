@@ -34,4 +34,6 @@ Accanto alle cartelle dei run, in `data/<ambiente>/` (#126, D0025; per la campag
 
 La sequenza di ripetibilità (`python harness/campagna/sequenza.py`, #131, D0026) mette i suoi cinque run in `data/ripetibilita/`, non in `data/campagna/`: non sono run della campagna e non devono finire nel suo `risultati.csv`. Le cartelle sono quelle di un run qualsiasi; il confronto (`python analysis/ripetibilita.py <run-a> <run-b>`) stampa la tabella sul terminale e non scrive file.
 
+La verifica dei criteri di M4 (`make -C deploy/k8s verifica-m4`, #133) mette tutto in `data/verifica-m4-<ora>/`: i cinque run della sequenza di ripetibilità, un run F4 su V1 e le tre misure `svuotamento-V3-<k>w-<data>/`, più `verifica-m4.md`, il riassunto da copiare nel diario (per ogni criterio che cosa si è fatto e il risultato).
+
 L'archivio della campagna si conserva fuori dal repository (es. allegato a una release GitHub o su un drive condiviso), indicando qui dove si trova.
