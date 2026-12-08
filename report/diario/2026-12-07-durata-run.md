@@ -1,6 +1,6 @@
 # 2026-12-07 — Quanto devono durare riscaldamento e reset di un run
 
-**Chi:** Gianmarco · **Fase:** F4 · **Durata:** 2 h · **Issue:** #132 · **PR:** #
+**Chi:** Gianmarco · **Fase:** F4 · **Durata:** 2 h · **Issue:** #132 · **PR:** #163
 
 ## Cosa e perché
 
