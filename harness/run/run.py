@@ -5,6 +5,7 @@
     python harness/run/run.py --versione V3 --carico W2 --mu1 17.7                     W2 (picco), senza guasto
     python harness/run/run.py --versione V3 --worker 10 --carico W2 --mu1 17.7         V3 con 10 worker fissi (variante)
     python harness/run/run.py --versione V4a --guasto F4 --carico W1 --ritmo 27 --ripetizione 1   failover di V4
+    python harness/run/run.py --versione V2 --guasto F7 --sonde standard --carico W1 --ritmo 27    F7 con le sonde standard
     Da deploy/k8s:  make run VERSIONE=V2 GUASTO=F1 CARICO=W1 RITMO=20
 
 Crea `data/locale/<run-id>/` e, nell'ordine:
@@ -16,7 +17,11 @@ Crea `data/locale/<run-id>/` e, nell'ordine:
      criterio `cpu` di analysis/validita.py dopo tutto il suo percorso. Non ne prevede l'esito: è una scelta
      prudente, che può fermare anche un run che sarebbe stato valido. Con
      `--senza-controllo-cpu` (solo per le prove) il controllo si salta e `meta.json` lo dice;
-  2. lancia il reset (harness/reset): se fallisce il run non parte e `meta.json` dice perché (codice 2);
+  2. lancia il reset (harness/reset): se fallisce il run non parte e `meta.json` dice perché (codice 2). Poi legge
+     sul cluster i periodi delle sonde dell'API e li confronta con la configurazione del run (`--sonde`, predefinita
+     `veloci`; le `standard` si usano solo con F7, D0007, #161): se non sono quelli, o non si leggono, il run non parte
+     (`stato: sonde non verificate`, codice 5). Vale per tutti i run: le sonde standard rimaste accese cambierebbero
+     anche una misura che non è di F7. `meta.json` riporta in `sonde` la configurazione e i periodi letti;
   3. annota swap, carico e risparmio energetico del Mac (`computer_all_inizio` in `meta.json`: con la memoria piena kind
      smette di rispondere, limite del 19/11; con il risparmio energetico il processore rallenta), avvia il campionamento della CPU del computer (`host.csv`, un valore ogni 1,3 s circa, fino alla
      fine del carico) e avvia JMeter (harness/jmeter/carico.py): riscaldamento e riferimento sono i primi minuti del carico;
@@ -91,6 +96,9 @@ MARGINE_LETTURA_S = 1.0  # una richiesta finita da meno di così può non essere
 LIMITE_RECORD_JTL_B = 1 << 20  # una riga del jtl più lunga è rotta: si scarta invece di aspettarne la fine
 CAMPIONI_RIPOSO_MINIMI = 3  # con meno valori della CPU a riposo (top che non risponde) non si sa: il run non parte
 CPU_ALTA_A_RIPOSO = 4  # il codice di uscita quando il run non parte per la CPU del Mac
+SONDE_NON_VERIFICATE = 5  # il codice di uscita quando sul cluster non ci sono le sonde dichiarate
+# le configurazioni delle sonde dell'API (D0007) -> il nome in `sonde.sonda_<nome>_*` di config/parametri.yaml
+SONDE = {"veloci": "veloce", "standard": "standard"}
 
 # guasto -> (script in harness/faults, versioni in cui ha senso)
 GUASTI = {
@@ -124,18 +132,27 @@ class Piano:
     soglia_percentuale: float
     timeout_client_s: float  # una richiesta partita da più di così è già nel jtl, riuscita o scaduta
     worker: int | None = None  # solo V3: worker fissi diversi da versioni.worker_v3 (D0025); None: quelli della versione
+    sonde: str = "veloci"  # le sonde dell'API accese per il run (D0007): "standard" solo con F7
 
     @property
     def id(self) -> str:
-        """«V3-nessuno-W2-r1»; con una variante dei worker «V3-1w-nessuno-W2-r1». La campagna trova la cartella del
-        run dalla fine del nome: due configurazioni diverse non devono avere lo stesso id."""
-        versione = f"{self.versione}-{self.worker}w" if self.worker is not None else self.versione
+        """«V3-nessuno-W2-r1»; con una variante dei worker «V3-1w-nessuno-W2-r1», con F7 le sonde
+        («V2-standard-F7-W1-r1»). La campagna trova la cartella del run dalla fine del nome: due configurazioni diverse
+        non devono avere lo stesso id."""
+        versione = self.versione
+        if self.worker is not None:
+            versione = f"{self.versione}-{self.worker}w"
+        elif self.guasto == "F7":
+            versione = f"{self.versione}-{self.sonde}"
         return "-".join([versione, self.guasto or "nessuno", self.carico, f"r{self.ripetizione}"])
 
     @property
     def variante(self) -> str | None:
-        """Come la scrive la matrice di config/parametri.yaml («W2 V3 1 worker»): «1 worker»; None senza variante."""
-        return f"{self.worker} worker" if self.worker is not None else None
+        """Come la scrive la matrice di config/parametri.yaml («W2 V3 1 worker», «F7 V2 sonde standard»): «1 worker»,
+        «sonde standard»; None senza variante."""
+        if self.worker is not None:
+            return f"{self.worker} worker"
+        return f"sonde {self.sonde}" if self.guasto == "F7" else None
 
     @property
     def tetto_s(self) -> float:
@@ -156,6 +173,10 @@ def controlla_piano(piano: Piano) -> None:
             raise ErroreRun(f"guasto {piano.guasto}: scegli tra {', '.join(sorted(GUASTI))}")
         if piano.versione not in GUASTI[piano.guasto][1]:
             raise ErroreRun(f"il guasto {piano.guasto} non si fa su {piano.versione}: solo su {', '.join(sorted(GUASTI[piano.guasto][1]))}")
+    if piano.sonde not in SONDE:
+        raise ErroreRun(f"sonde {piano.sonde}: scegli tra {' e '.join(SONDE)}")
+    if piano.sonde != "veloci" and piano.guasto != "F7":
+        raise ErroreRun(f"le sonde {piano.sonde} si usano solo con il guasto F7 (D0007)")
     if piano.carico in ("W1", "W3") and not piano.ritmo:
         raise ErroreRun(f"il carico {piano.carico} vuole --ritmo (ordini al secondo): il valore viene dalla misura della capacità (#127)")
     if piano.carico == "W2" and not piano.mu1:
@@ -303,6 +324,23 @@ def giudica_cpu_a_riposo(campioni: list[float], secondi: float, soglia_percentua
     return {**esito, "parte": True}
 
 
+def giudica_sonde(deployment: dict, versione: str, configurazione: str, sonde: dict) -> dict:
+    """I periodi di readiness e liveness del Deployment `api` acceso contro quelli di `configurazione` (#161): le due
+    configurazioni di D0007 differiscono solo in questi. `problemi` vuoto: sono quelli del run."""
+    nome = SONDE[configurazione]
+    attesi = (sonde[f"sonda_{nome}_pronta_periodo_s"], sonde[f"sonda_{nome}_viva_periodo_s"])
+    contenitori = deployment.get("spec", {}).get("template", {}).get("spec", {}).get("containers", [])
+    api = next((c for c in contenitori if c.get("name") == "api"), {})
+    accesi = tuple(api.get(s, {}).get("periodSeconds") for s in ("readinessProbe", "livenessProbe"))
+    esito = {"configurazione": configurazione, "pronta_periodo_s": accesi[0], "viva_periodo_s": accesi[1], "problemi": []}
+    if accesi != attesi:
+        comando = f"make {versione.lower()}" + ("-sonde-standard" if configurazione == "standard" else "")
+        letti = " e ".join("nessuno" if x is None else f"{x} s" for x in accesi)
+        esito["problemi"] = [f"le sonde dell'API accese non sono quelle {configurazione}: periodi di readiness e liveness "
+                             f"{letti} invece di {attesi[0]} s e {attesi[1]} s; ricrea la versione con `{comando}`"]
+    return esito
+
+
 def come_testo(secondi: float | None) -> str | None:
     return None if secondi is None else datetime.fromtimestamp(secondi, timezone.utc).isoformat(timespec="milliseconds")
 
@@ -313,6 +351,7 @@ class Ambiente:
     def orologio(self) -> float: ...
     def dormi(self, secondi: float) -> None: ...
     def reset(self, piano: Piano) -> dict: ...
+    def controlla_sonde(self, piano: Piano) -> dict: ...  # le sonde dell'API accese sul cluster contro quelle del run
     def cpu_a_riposo(self, cartella: Path, secondi: float) -> list[float]: ...  # la CPU del Mac prima del reset (riposo.csv)
     def stato_computer(self) -> dict: ...  # swap, carico e risparmio energetico del Mac, all'inizio e alla fine del carico
     def avvia_campionamento(self, cartella: Path): ...  # la CPU del computer in host.csv; .ferma()
@@ -366,6 +405,16 @@ class Run:
         if esito_reset["problemi"]:
             self.scrivi_meta(stato="reset fallito", motivo="; ".join(esito_reset["problemi"]), ts_fine=come_testo(a.orologio()))
             return 2
+        # le sonde dell'API: dopo il reset, che ricrea i pod ma non cambia le sonde del Deployment
+        try:
+            sonde = a.controlla_sonde(p)
+        except (subprocess.SubprocessError, OSError, ValueError) as errore:
+            sonde = {"configurazione": p.sonde, "problemi": ["non riesco a leggere le sonde dell'API: "
+                                                             f"{getattr(errore, 'stderr', None) or errore}"]}
+        self.scrivi_meta(sonde=sonde)
+        if sonde["problemi"]:
+            self.scrivi_meta(stato="sonde non verificate", motivo="; ".join(sonde["problemi"]), ts_fine=come_testo(a.orologio()))
+            return SONDE_NON_VERIFICATE
         # 3. il Mac, il campionamento della sua CPU e il carico; qualunque cosa succeda da qui in poi, JMeter e il
         # campionamento non devono restare accesi
         self.scrivi_meta(computer_all_inizio=a.stato_computer())
@@ -528,6 +577,10 @@ class AmbienteReale(Ambiente):
         versione = modulo_reset.versione_attesa(piano.versione.lower(), parametri, piano.worker)
         r = modulo_reset.Reset(self.kubectl, versione, self.ingresso)
         return r.esegui()
+
+    def controlla_sonde(self, piano: Piano) -> dict:
+        testo = self.kubectl(["get", "deployment", "api", "-o", "json"], self.tempo_massimo_kubectl_s)
+        return giudica_sonde(json.loads(testo), piano.versione, piano.sonde, leggi_parametri()["sonde"])
 
     def stato_computer(self) -> dict:
         return stato_computer()
@@ -704,6 +757,8 @@ def main() -> None:
     parser.add_argument("--versione", required=True, type=nome_versione, choices=VERSIONI)
     parser.add_argument("--worker", type=int, default=None,
                         help="solo V3: worker fissi al posto di versioni.worker_v3 (le varianti 1 e 10 worker, D0025)")
+    parser.add_argument("--sonde", default="veloci", type=str.lower, choices=list(SONDE),
+                        help="le sonde dell'API accese sul cluster: standard solo con F7, dopo make v2-sonde-standard")
     parser.add_argument("--carico", required=True, type=str.upper, choices=["W1", "W3", "W2"])
     parser.add_argument("--guasto", default=None, type=str.upper, help="F1, F2, F3, F4, F5 o F7; senza: nessun guasto")
     parser.add_argument("--ritmo", type=float, default=None, help="ordini al secondo (W1 e W3)")
@@ -719,7 +774,7 @@ def main() -> None:
     worker = None if a.versione == "V3" and a.worker == parametri["versioni"]["worker_v3"] else a.worker
     piano = Piano(a.versione, a.carico, a.guasto, a.ripetizione, a.ritmo, a.mu1, parametri["run"],
                   float(parametri["tempi"]["soglia_secondo_disponibile_percentuale"]),
-                  float(parametri["tempi"]["timeout_client_s"]), worker)
+                  float(parametri["tempi"]["timeout_client_s"]), worker, a.sonde)
     try:
         controlla_piano(piano)
         modulo_reset.versione_attesa(piano.versione.lower(), parametri, piano.worker)  # i limiti di --worker

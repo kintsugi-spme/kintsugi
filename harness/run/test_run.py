@@ -114,7 +114,9 @@ CRITERI_BUONI = {"valido": True, "criteri": {"cpu": {"valido": True, "dettaglio"
 class Finto(run.Ambiente):
     def __init__(self, esito_reset=None, durata_guasto=4.3, carico_che_non_parte=False, durata_propria=None,
                  codice_guasto=0, guasto_senza_json=False, coda_vuota_dopo=None, broker_muto=False, json_subito=False,
-                 prima_lenta=None, intermittente=False, analisi=None, criteri=CRITERI_BUONI, risparmio_che_si_accende=False, cpu_a_riposo=(8.0,) * 8):
+                 prima_lenta=None, intermittente=False, analisi=None, criteri=CRITERI_BUONI, risparmio_che_si_accende=False, cpu_a_riposo=(8.0,) * 8,
+                 sonde=None):
+        self.sonde = sonde  # quello che il controllo delle sonde risponde (o l'errore che solleva); None: quelle del run
         self.t = INIZIO
         self.valori_a_riposo = list(cpu_a_riposo)  # la CPU del Mac prima del reset, un valore ogni 1,25 s
         self.esito_reset = esito_reset or {"durata_s": 12.0, "problemi": []}
@@ -156,6 +158,12 @@ class Finto(run.Ambiente):
         if isinstance(self.esito_reset, Exception):
             raise self.esito_reset
         return self.esito_reset
+
+    def controlla_sonde(self, piano):
+        self.chiamate.append("sonde")
+        if isinstance(self.sonde, Exception):
+            raise self.sonde
+        return self.sonde or {"configurazione": piano.sonde, "pronta_periodo_s": 1, "viva_periodo_s": 2, "problemi": []}
 
     def stato_computer(self):
         return {"swap": "total = 2048.00M  used = 1117.50M  free = 930.50M  (encrypted)", "swap_usata_mib": 1117.5,
@@ -226,7 +234,7 @@ def test_il_guasto_e_al_minuto_2_del_carico_e_il_run_finisce_due_minuti_dopo_il_
     assert amb.fermato_alle == pytest.approx(ripristino + 120, abs=1.5)  # non il tetto di 10 minuti
     assert amb.fermato_alle - t0 < 60 * RUN["tetto_min"]
     # prima la CPU a riposo e il reset, poi il campionamento della CPU e il carico, il guasto in mezzo, il campionamento finisce con il carico
-    assert amb.chiamate == ["riposo", "reset", "campionamento", "carico", "guasto", "campionamento fermato", "analisi"]
+    assert amb.chiamate == ["riposo", "reset", "sonde", "campionamento", "carico", "guasto", "campionamento fermato", "analisi"]
 
 
 def test_il_ripristino_si_riconosce_durante_il_run_con_la_regola_di_fermo_py(tmp_path):
@@ -929,3 +937,96 @@ def test_un_kubectl_appeso_vuol_dire_non_so(monkeypatch):
 
     monkeypatch.setattr(run.subprocess, "run", appeso)
     assert run.AmbienteReale(tempo_massimo_kubectl_s=9).ordini_in_attesa() is None
+
+
+# --- le sonde dell'API (#161) -----------------------------------------------------------------------------------------
+
+PARAMETRI_SONDE = {"sonda_veloce_pronta_periodo_s": 1, "sonda_veloce_viva_periodo_s": 2,
+                   "sonda_standard_pronta_periodo_s": 10, "sonda_standard_viva_periodo_s": 10}
+
+
+def deployment(pronta=1, viva=2):
+    api = {"name": "api"}
+    if pronta is not None:
+        api["readinessProbe"] = {"periodSeconds": pronta}
+    if viva is not None:
+        api["livenessProbe"] = {"periodSeconds": viva}
+    return {"spec": {"template": {"spec": {"containers": [{"name": "altro"}, api]}}}}
+
+
+def test_con_f7_il_nome_e_la_variante_dicono_le_sonde():
+    veloci, standard = piano("F7"), dataclasses.replace(piano("F7"), sonde="standard")
+    assert (veloci.id, veloci.variante) == ("V2-veloci-F7-W1-r1", "sonde veloci")
+    assert (standard.id, standard.variante) == ("V2-standard-F7-W1-r1", "sonde standard")
+    # la campagna trova la cartella dalla fine del nome: nessuno dei due deve finire come l'altro
+    assert not f"data-{standard.id}".endswith(veloci.id) and not f"data-{veloci.id}".endswith(standard.id)
+    assert (piano("F1").id, piano("F1").variante) == ("V2-F1-W1-r1", None)  # fuori da F7 non cambia niente
+
+
+@pytest.mark.parametrize("guasto", ["F1", None])
+def test_le_sonde_standard_solo_con_f7(guasto):
+    run.controlla_piano(dataclasses.replace(piano("F7"), sonde="standard"))
+    with pytest.raises(run.ErroreRun, match="solo con il guasto F7"):
+        run.controlla_piano(dataclasses.replace(piano(guasto), sonde="standard"))
+    with pytest.raises(run.ErroreRun, match="sonde lente"):
+        run.controlla_piano(dataclasses.replace(piano("F7"), sonde="lente"))
+
+
+def test_le_sonde_accese_giuste_non_danno_problemi():
+    assert run.giudica_sonde(deployment(), "V2", "veloci", PARAMETRI_SONDE) == {
+        "configurazione": "veloci", "pronta_periodo_s": 1, "viva_periodo_s": 2, "problemi": []}
+    assert run.giudica_sonde(deployment(10, 10), "V2", "standard", PARAMETRI_SONDE)["problemi"] == []
+
+
+@pytest.mark.parametrize("accese, dichiarate, comando", [
+    ((1, 2), "standard", "`make v2-sonde-standard`"),
+    ((10, 10), "veloci", "`make v2`"),
+    ((10, 2), "standard", "`make v2-sonde-standard`"),  # una sola delle due sbagliata
+    ((1, None), "veloci", "`make v2`"),                 # una sonda che non c'è
+    ((None, None), "veloci", "`make v2`"),
+])
+def test_le_sonde_accese_sbagliate_si_dicono_con_il_comando(accese, dichiarate, comando):
+    esito = run.giudica_sonde(deployment(*accese), "V2", dichiarate, PARAMETRI_SONDE)
+    assert len(esito["problemi"]) == 1 and comando in esito["problemi"][0]
+    assert (esito["pronta_periodo_s"], esito["viva_periodo_s"]) == accese
+
+
+def test_un_deployment_senza_il_contenitore_api_e_un_problema():
+    assert run.giudica_sonde({}, "V2", "veloci", PARAMETRI_SONDE)["problemi"]
+
+
+def test_un_run_con_le_sonde_sbagliate_non_parte_e_meta_dice_perche(tmp_path):
+    sbagliate = run.giudica_sonde(deployment(), "V2", "standard", PARAMETRI_SONDE)
+    amb = Finto(sonde=sbagliate)
+    codice, _, meta = esegui(tmp_path, amb, dataclasses.replace(piano("F7"), sonde="standard"))
+    assert codice == run.SONDE_NON_VERIFICATE == 5
+    assert meta["stato"] == "sonde non verificate" and "make v2-sonde-standard" in meta["motivo"]
+    assert (meta["variante"], meta["sonde"]["pronta_periodo_s"]) == ("sonde standard", 1)
+    assert amb.chiamate == ["riposo", "reset", "sonde"]  # niente carico né guasto
+
+
+def test_sonde_che_non_si_leggono_il_run_non_parte(tmp_path):
+    amb = Finto(sonde=run.subprocess.CalledProcessError(1, "kubectl", stderr="deployments.apps \"api\" not found"))
+    codice, _, meta = esegui(tmp_path, amb)
+    assert codice == 5 and meta["stato"] == "sonde non verificate" and "not found" in meta["motivo"]
+    assert "carico" not in amb.chiamate
+
+
+def test_meta_riporta_le_sonde_di_ogni_run(tmp_path):
+    _, _, meta = esegui(tmp_path, Finto())
+    assert meta["sonde"] == {"configurazione": "veloci", "pronta_periodo_s": 1, "viva_periodo_s": 2, "problemi": []}
+
+
+def test_il_controllo_vero_legge_il_deployment_api(monkeypatch):
+    comandi = []
+
+    def finto_run(comando, **opzioni):
+        comandi.append((comando, opzioni["timeout"]))
+        return run.subprocess.CompletedProcess(comando, 0, stdout=json.dumps(deployment(10, 10)), stderr="")
+
+    monkeypatch.setattr(run.subprocess, "run", finto_run)
+    monkeypatch.setattr(run, "leggi_parametri", lambda: {"sonde": PARAMETRI_SONDE})
+    ambiente = run.AmbienteReale(tempo_massimo_kubectl_s=9)
+    assert ambiente.controlla_sonde(dataclasses.replace(piano("F7"), sonde="standard"))["problemi"] == []
+    assert ambiente.controlla_sonde(piano("F7"))["problemi"]
+    assert comandi[0] == (["kubectl", "--context", "kind-kintsugi", "get", "deployment", "api", "-o", "json"], 9)
