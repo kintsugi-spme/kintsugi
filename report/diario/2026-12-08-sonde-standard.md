@@ -1,6 +1,6 @@
 # 2026-12-08 — I run di F7 con le sonde standard
 
-**Chi:** Gianmarco · **Fase:** F4 · **Durata:** 2 h · **Issue:** #161 · **PR:** #
+**Chi:** Gianmarco · **Fase:** F4 · **Durata:** 2 h · **Issue:** #161 · **PR:** #164
 
 ## Cosa e perché
 
