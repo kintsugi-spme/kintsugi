@@ -65,7 +65,7 @@ class Finto(campagna.Esecutore):
             coda = self.esiti.get(r.n) if r.n in self.esiti else self.esiti.get(r.configurazione)
             stato, criteri = coda.pop(0) if coda else VALIDO
         codice = {"completato": 0, "completato con problemi": 1, "reset fallito": 2, "guasto fallito": 3,
-                  "CPU alta a riposo": 4}.get(stato, 1)
+                  "CPU alta a riposo": 4, "risparmio energetico non spento": 6}.get(stato, 1)
         meta = {"stato": stato, "motivo": None if stato == "completato" else "un motivo",
                 "criteri_di_validita": None if criteri is None else {"valido": criteri}}
         return campagna.esito_da_meta(f"run-{len(self.lanciati)}", codice, meta)
@@ -249,6 +249,7 @@ def test_al_terzo_tentativo_non_valido_dello_stesso_run_la_campagna_si_ferma(tmp
 @pytest.mark.parametrize("stato,criteri,parola", [
     ("CPU alta a riposo", None, "CPU alta a riposo"),       # codice 4: si chiudono le applicazioni e si rilancia
     ("errore", None, "errore"),                             # run.py si è interrotto
+    ("risparmio energetico non spento", None, "codice 6"),  # si spegne, si attacca il caricatore e si rilancia (#159)
     ("sonde non verificate", None, "sonde non verificate"),  # codice 5: sul cluster c'è un altro deploy (#161)
     ("completato con problemi", True, "completato con problemi"),  # esportazione con anomalie, criteri rispettati
     ("completato", None, "completato"),                     # validita.py non ha scritto i criteri

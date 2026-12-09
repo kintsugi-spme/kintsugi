@@ -10,7 +10,10 @@
 
 Crea `data/locale/<run-id>/` e, nell'ordine:
 
-  1. scrive `meta.json` (configurazione, hash del commit, nome e memoria del computer, memoria di Docker), poi
+  1. scrive `meta.json` (configurazione, hash del commit, nome e memoria del computer, memoria di Docker) e legge il
+     risparmio energetico del Mac (`pmset -g`, #159): se è acceso, o `pmset` non risponde, il run non parte
+     (`stato: risparmio energetico non spento`, codice 6), perché verrebbe scartato a fine run dal criterio
+     `risparmio_energetico`, che resta (può accendersi anche durante il run). Poi
      misura la CPU del Mac a riposo per `run.cpu_riposo_misura_s` secondi (`riposo.csv`, #154): se la media
      raggiunge `run.cpu_riposo_massima_percentuale` il run non parte (`stato: CPU alta a riposo`, codice 4): il Mac
      non è nelle condizioni di misura (altre applicazioni aperte) e il run rischierebbe di essere scartato dal
@@ -97,6 +100,7 @@ LIMITE_RECORD_JTL_B = 1 << 20  # una riga del jtl più lunga è rotta: si scarta
 CAMPIONI_RIPOSO_MINIMI = 3  # con meno valori della CPU a riposo (top che non risponde) non si sa: il run non parte
 CPU_ALTA_A_RIPOSO = 4  # il codice di uscita quando il run non parte per la CPU del Mac
 SONDE_NON_VERIFICATE = 5  # il codice di uscita quando sul cluster non ci sono le sonde dichiarate
+RISPARMIO_NON_SPENTO = 6  # il codice di uscita quando il run non parte per il risparmio energetico del Mac
 # le configurazioni delle sonde dell'API (D0007) -> il nome in `sonde.sonda_<nome>_*` di config/parametri.yaml
 SONDE = {"veloci": "veloce", "standard": "standard"}
 
@@ -284,18 +288,36 @@ def info_commit() -> dict:
     return {"hash": git("rev-parse", "HEAD"), "modificato": bool(git("status", "--porcelain"))}
 
 
+def leggi_risparmio_energetico() -> bool | None:
+    """Se il risparmio energetico del Mac è acceso, da `pmset -g`; None se `pmset` non risponde: «non si sa»."""
+    pmset = scalata.comando("pmset", "-g")
+    return scalata.risparmio_energetico(pmset) if pmset else None
+
+
+def giudica_risparmio(acceso: bool | None) -> str | None:
+    """Perché il run non parte per il risparmio energetico (#159), o None se è spento e il run va avanti."""
+    if acceso is False:
+        return None
+    if acceso:
+        cosa = ("il risparmio energetico del Mac è acceso: il processore rallenta e il run verrebbe scartato; "
+                "spegnilo (Impostazioni di Sistema, Batteria, Modalità risparmio energetico: Mai)")
+    else:
+        cosa = ("non si riesce a leggere il risparmio energetico del Mac (`pmset -g` non risponde): controlla che "
+                "sia spento")
+    return f"{cosa} e attacca il caricatore, perché a batteria macOS può riaccenderlo da solo"
+
+
 def stato_computer() -> dict:
     """Swap, carico e risparmio energetico del Mac, per `meta.json`. Il testo di `sysctl` resta com'è; accanto ci sono i
     numeri (None se il testo non è quello atteso). `risparmio_energetico` è None se `pmset` non risponde: per
     analysis/validita.py vuol dire «non si sa», quindi il run non vale."""
     swap = scalata.comando("sysctl", "-n", "vm.swapusage")
     carico = scalata.comando("sysctl", "-n", "vm.loadavg")
-    pmset = scalata.comando("pmset", "-g")
     usata = re.search(r"used = ([\d.,]+)M", swap)
     numeri = [float(x.replace(",", ".")) for x in re.findall(r"\d+[.,]\d+", carico)]
     return {"swap": swap, "swap_usata_mib": float(usata.group(1).replace(",", ".")) if usata else None,
             "carico": carico, "carico_1_5_15_min": numeri if len(numeri) == 3 else None,
-            "risparmio_energetico": scalata.risparmio_energetico(pmset) if pmset else None}
+            "risparmio_energetico": leggi_risparmio_energetico()}
 
 
 def leggi_criteri(cartella: Path) -> dict | None:
@@ -352,6 +374,7 @@ class Ambiente:
     def dormi(self, secondi: float) -> None: ...
     def reset(self, piano: Piano) -> dict: ...
     def controlla_sonde(self, piano: Piano) -> dict: ...  # le sonde dell'API accese sul cluster contro quelle del run
+    def risparmio_energetico(self) -> bool | None: ...  # prima di tutto; None: `pmset` non risponde
     def cpu_a_riposo(self, cartella: Path, secondi: float) -> list[float]: ...  # la CPU del Mac prima del reset (riposo.csv)
     def stato_computer(self) -> dict: ...  # swap, carico e risparmio energetico del Mac, all'inizio e alla fine del carico
     def avvia_campionamento(self, cartella: Path): ...  # la CPU del computer in host.csv; .ferma()
@@ -385,7 +408,11 @@ class Run:
                          variante=p.variante, carico={"nome": p.carico, "ritmo": p.ritmo, "mu1": p.mu1}, guasto=p.guasto,
                          ripetizione=p.ripetizione, commit=self.commit, host=self.host, parametri_run=p.run,
                          ts_inizio=come_testo(inizio), stato="avviato")
-        # 1. la CPU del Mac a riposo, prima del reset: se è già alta il Mac non è nelle condizioni di misura
+        # 1. il Mac è nelle condizioni di misura? Prima del reset: il risparmio energetico (immediato) e poi la CPU
+        motivo = giudica_risparmio(a.risparmio_energetico())
+        if motivo:
+            self.scrivi_meta(stato="risparmio energetico non spento", motivo=motivo, ts_fine=come_testo(a.orologio()))
+            return RISPARMIO_NON_SPENTO
         if self.controllo_cpu:
             secondi = float(p.run["cpu_riposo_misura_s"])
             riposo = giudica_cpu_a_riposo(a.cpu_a_riposo(self.cartella, secondi), secondi,
@@ -584,6 +611,9 @@ class AmbienteReale(Ambiente):
 
     def stato_computer(self) -> dict:
         return stato_computer()
+
+    def risparmio_energetico(self) -> bool | None:
+        return leggi_risparmio_energetico()
 
     def cpu_a_riposo(self, cartella: Path, secondi: float) -> list[float]:
         """Lo stesso campionatore di host.csv, per `secondi`, in riposo.csv: i valori della CPU di tutti i core."""
