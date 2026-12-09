@@ -1,0 +1,14 @@
+# Sorgente dati di Grafana (issue #115). Questo è il modello: deploy/k8s/parametri.py lo copia in sorgente.yml mettendo
+# al posto di @INTERVALLO_RACCOLTA_S@ il valore di config/parametri.yaml. Si modifica questo file, mai sorgente.yml.
+apiVersion: 1
+datasources:
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: false
+    jsonData:
+      # Ogni quanto Prometheus raccoglie: è il passo più fitto dei grafici (senza, Grafana usa 15 s).
+      timeInterval: @INTERVALLO_RACCOLTA_S@s

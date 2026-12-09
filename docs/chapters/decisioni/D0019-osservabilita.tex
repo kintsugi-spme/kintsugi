@@ -16,6 +16,6 @@ Prometheus raccoglie le metriche ogni 5~s: il picco del carico W2, di 60~s, ha 1
 L'applicazione non espone metriche proprie. Le riprove dei worker si contano dal loro log, che scrive ogni tentativo con il codice dell'ordine; il tempo passato in coda da ogni ordine è la differenza tra ricezione e salvataggio, già nel database.
 
 \conseguenze
-Prometheus e kube-state-metrics restano accesi anche tra un cambio di versione e l'altro e durante le misure di capacità, così ogni versione si misura con lo stesso carico di fondo sul computer. Grafana, che mostrerebbe gli stessi dati in grafici, non serve alle misure e si può rinviare. Su AWS si usa la stessa configurazione.
+Prometheus e kube-state-metrics restano accesi anche tra un cambio di versione e l'altro e durante le misure di capacità, così ogni versione si misura con lo stesso carico di fondo sul computer. Grafana, che mostra gli stessi dati in grafici (un cruscotto per guardare un run), non serve alle misure: si installa solo a richiesta (\texttt{make grafana}) e si toglie prima della campagna, perché il carico di fondo resti quello di sempre. Su AWS si usa la stessa configurazione.
 
 \end{decisione}

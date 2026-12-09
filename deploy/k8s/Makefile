@@ -144,6 +144,17 @@ osservabilita: cluster
 	$(KUBECTL) apply -k osservabilita >/dev/null
 	$(KUBECTL) -n osservabilita wait --for=condition=Available deployment --all --timeout=$(ATTESA_KEDA)
 
+# Grafana (issue #115): un cruscotto per guardare un run, su http://localhost:3000 (la porta è mappata in
+# kind-cluster.yaml). Si installa solo a richiesta e non serve alle misure: si toglie prima della campagna, perché il
+# carico di fondo sul computer resti quello di sempre (D0019). La prima volta il nodo scarica l'immagine.
+grafana: osservabilita
+	$(KUBECTL) apply -k grafana >/dev/null
+	$(KUBECTL) -n osservabilita rollout status deployment/grafana --timeout=$(ATTESA_KEDA)
+	@echo "Grafana pronta: http://localhost:3000"
+
+grafana-togli:
+	$(KUBECTL) -n osservabilita delete deployment,service,configmap -l app.kubernetes.io/name=grafana --ignore-not-found --wait
+
 keda:
 	$(KUBECTL) apply --server-side -f https://github.com/kedacore/keda/releases/download/v$(VERSIONE_KEDA)/keda-$(VERSIONE_KEDA).yaml >/dev/null
 	$(KUBECTL) -n keda wait --for=condition=Available deployment --all --timeout=$(ATTESA_KEDA)
