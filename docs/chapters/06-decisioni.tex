@@ -37,6 +37,7 @@ D0023 & Che cosa è la capacità di un worker ($\mu_1$) e come si misura & accet
 D0024 & Le copie dell'API riavviate fuori dal guasto rendono non valido il run & accettata \\
 D0025 & Come si esegue la campagna: ordine casuale con un seme salvato, a blocchi con un run di controllo & accettata \\
 D0026 & Quando due run danno lo stesso risultato: 10\% sulle mediane, 1~s più l'incertezza sul fermo & proposta \\
+D0027 & Quanto durano riscaldamento e riferimento di un run & accettata \\
 \bottomrule
 \end{tabularx}
 \end{table}
@@ -83,7 +84,7 @@ KEDA: ogni quanto controlla la coda (da 1 a 10 worker) & circa ogni \parametro{c
 KEDA: oltre quanti ordini in coda per worker ne aggiunge & \parametro{soglia_ordini_per_worker} ordini per worker: $\mu_1 \times \parametro{soglia_secondi_di_lavoro_per_worker}$~s, cioè due secondi di lavoro in coda per ogni worker, con $\mu_1 = \parametro{mu1_ordini_s}$ ordini al secondo misurata nella fase F4 (D0015, D0023) \\
 KEDA: attesa prima di toglierli & \parametro{attesa_prima_di_togliere_s} s (finestra di stabilità dell'autoscaler in discesa; il predefinito è 300 s, D0015) \\
 Confronto per V5 (carico W2) & V3 con 3 worker (la configurazione normale), V3 con 1 worker fisso e V3 con 10 worker fissi \\
-Picco di W2: durata e tetto del run & \parametro{w2_durata_picco_s} s, dal minuto 2; tetto di \parametro{tetto_min_f6_e_w2} min invece di \parametro{tetto_min} (come per il guasto F6) \\
+Picco di W2: durata e tetto del run & \parametro{w2_durata_picco_s} s, dal minuto \parametro{w2_inizio_picco_minuto}; tetto di \parametro{tetto_min_f6_e_w2} min invece di \parametro{tetto_min} (come per il guasto F6) \\
 Costo di una versione in locale & worker-secondi: la somma, nel tempo, del numero di worker accesi \\
 \bottomrule
 \end{longtable}
@@ -116,3 +117,4 @@ I valori della configurazione \emph{standard} sono quelli predefiniti di Kuberne
 \input{chapters/decisioni/D0024-riavvii-api}
 \input{chapters/decisioni/D0025-ordine-e-blocchi}
 \input{chapters/decisioni/D0026-tolleranza-ripetibilita}
+\input{chapters/decisioni/D0027-riscaldamento}

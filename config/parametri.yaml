@@ -56,20 +56,20 @@ ripetibilita:
   tolleranza_mediane_percentuale: 10     # senza guasto: mediane end-to-end e latenza del client del minuto di riferimento, |a-b| / media(a,b)
   tolleranza_fermo_s: 1                  # con un guasto: |a-b| dei due fermi, più le due incertezze di guasto.json; 1 s = circa 3 volte la differenza più grande vista tra due fermi di F1 su V2 (0,29 s, D0026)
 
-# Stima scritta a mano: circa 5-6 minuti per run e circa 13 minuti per i 10 run di V3 con
-# 1 worker sotto W2. Il reset tra un run e l'altro non è contato: si misura in F4.
-ore_campagna_circa: 22
+# Stima dalle durate misurate in F4 (#132, diario del 07/12): i run con reset, esportazione e analisi (circa 21 ore),
+# i cambi di versione tra un run e l'altro (circa 1) e il run di controllo di ogni blocco (circa 1). Non conta i run da rifare.
+ore_campagna_circa: 23
 
 # --- Struttura di un run --------------------------------------------------------------
 run:
-  riscaldamento_min: 1
+  riscaldamento_min: 0.5                  # 30 s (D0027): in locale il sistema è come il riferimento entro 5 s dalla prima richiesta
   riferimento_min: 1
-  guasto_al_minuto: 2
+  guasto_al_minuto: 1.5                   # riscaldamento + riferimento
   osservazione_dopo_ripristino_min: 2
   ripristino_secondi_consecutivi: 5      # "ripristinato" = 5 secondi consecutivi disponibili
   tetto_min: 10
   tetto_min_f6_e_w2: 15
-  senza_guasti_min: 5                    # riscaldamento + riferimento + 3 di osservazione
+  senza_guasti_min: 4.5                  # riscaldamento + riferimento + 3 di osservazione
   attesa_coda_vuota_s: 300               # V3 e V5: prima di esportare si aspetta che `ordini` sia vuota, al massimo questo tempo
   tempo_massimo_kubectl_s: 120           # ogni comando kubectl dell'esportazione e del run: oltre, si considera appeso
   host_buco_massimo_s: 5                 # un buco più lungo nel campionamento della CPU (host.csv, un campione ogni 1,3 s circa) è uno stop del Mac o un campionamento fermo: il run non vale
@@ -125,7 +125,7 @@ carichi:
   w2_base_percentuale_mu1: 50            # mu1 = capacità di un worker
   w2_picco_percentuale_mu1: 500
   w2_durata_picco_s: 60
-  w2_inizio_picco_minuto: 2
+  w2_inizio_picco_minuto: 1.5            # come il guasto negli altri run: dopo riscaldamento e riferimento
   w2_finestra_costo_min: 10              # costo in worker-secondi: dall'inizio del picco a 10 minuti dopo
   # I ritmi di W2 in ordini al secondo, da capacita.mu1_ordini_s (17,7) per le percentuali qui sopra (D0023). Il picco sta sopra 3 worker (53)
   # e sotto 10 (176,7). docs/scripts/parametri.py controlla che restino coerenti.

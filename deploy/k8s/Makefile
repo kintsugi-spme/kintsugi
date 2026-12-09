@@ -198,7 +198,7 @@ reset:
 	@test -n "$(VERSIONE)" || { echo "errore: dì quale versione è accesa, per esempio  make reset VERSIONE=v2  (v1, v2, v3, v4a, v4s o v5)"; exit 1; }
 	$(PYTHON) ../../harness/reset/reset.py --versione $(VERSIONE) $(if $(WORKER),--worker $(WORKER))
 
-# Un run completo (harness/run/run.py, issue #122): reset, carico con JMeter, guasto al minuto 2, osservazione fino al
+# Un run completo (harness/run/run.py, issue #122): reset, carico con JMeter, guasto dopo riscaldamento e riferimento, osservazione fino al
 # ripristino più 2 minuti (in V3 anche finché un ordine aspetta in coda), esportazione e analisi. La versione deve essere già accesa (make v1, v2, v3, v4a o v4s).
 #   make run VERSIONE=V2 GUASTO=F1 CARICO=W1 RITMO=20        GUASTO vuoto: senza guasto; CARICO=W2 vuole MU1=17.7 (la capacità di un worker, D0023)
 #   Ripetizione e altre opzioni:  make run ... RIPETIZIONE=2;  V3 con 1 o 10 worker fissi:  make run VERSIONE=V3 WORKER=10 ...
