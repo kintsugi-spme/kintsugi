@@ -17,12 +17,14 @@ scalate e gli svuotamenti delle misure di capacità no) e per ognuna scrive:
     duplicati                                         arrivi doppi
     mediana_end_to_end_s, mediana_latenza_client_s    nel minuto di riferimento (da `run.riscaldamento_min` a
                                                       `riscaldamento_min + riferimento_min` dalla prima richiesta, prima
-                                                      del guasto): gli ordini inviati in quel minuto, end-to-end da
+                                                      del guasto, con i tempi del run: `parametri_run` di meta.json,
+                                                      D0027): gli ordini inviati in quel minuto, end-to-end da
                                                       ricezione a scrittura (db.csv), latenza del client solo per le
                                                       richieste accettate (2xx: un 503 risponde subito e la abbasserebbe)
     worker_secondi_w2                                 solo W2: i worker pronti (kube_deployment_status_replicas_ready)
-                                                      sommati nel tempo, dall'inizio del picco per
-                                                      `carichi.w2_finestra_costo_min` minuti (prometheus.csv)
+                                                      sommati nel tempo, dall'inizio del picco (carico.json: quello
+                                                      davvero mandato) per `carichi.w2_finestra_costo_min` minuti
+                                                      (prometheus.csv)
 
 Un valore che non si può calcolare (file mancante, dati che non tornano) resta vuoto e il perché va in `problemi`.
 Esce con codice 1 se un run valido ha un problema: va guardato prima di usare i numeri.
@@ -124,13 +126,25 @@ def integrale(punti: list[tuple[float, float]], da: float, a: float, passo_s: fl
     return totale
 
 
+def inizio_picco_s(cartella: Path, carichi: dict) -> float:
+    """Il secondo del carico in cui il picco di W2 è partito: da carico.json, quello che JMeter ha davvero mandato (il
+    parametro di oggi può essere diverso da quello del run). Senza il file vale il parametro."""
+    percorso = cartella / "carico.json"
+    if not percorso.exists():
+        return 60 * float(carichi["w2_inizio_picco_minuto"])
+    tratti = json.loads(percorso.read_text(encoding="utf-8"))["tratti"]
+    if len(tratti) < 2:
+        raise ErroreDati(f"carico.json: {len(tratti)} tratti, W2 ne ha tre")
+    return float(tratti[1]["inizio_s"])
+
+
 def worker_secondi(cartella: Path, t0: float, carichi: dict, passo_s: float) -> float:
     serie = capacita.leggi_prometheus(cartella)
     pronti = [punti for (metrica, testo), punti in serie.items()
               if metrica == WORKER_PRONTI and capacita.etichette(testo).get("deployment") == "worker"]
     if len(pronti) != 1:
         raise ErroreDati(f"prometheus.csv: {len(pronti)} serie di {WORKER_PRONTI} per il deployment worker, ne serve una")
-    da = t0 + 60 * float(carichi["w2_inizio_picco_minuto"])
+    da = t0 + inizio_picco_s(cartella, carichi)
     return round(integrale(pronti[0], da, da + 60 * float(carichi["w2_finestra_costo_min"]), passo_s), 1)
 
 
@@ -146,6 +160,7 @@ def riga_del_run(cartella: Path, meta: dict, parametri: dict) -> dict:
     problemi = []
     t0 = istante_di(meta, "carico_t0")
     tempi, run = parametri["tempi"], parametri["run"]
+    struttura = {**run, **(meta.get("parametri_run") or {})}  # riscaldamento e riferimento di allora, non di oggi (D0027)
 
     def prova(cosa: str, calcolo) -> None:
         try:
@@ -161,7 +176,7 @@ def riga_del_run(cartella: Path, meta: dict, parametri: dict) -> dict:
     if t0 is None:
         problemi.append("mediane: meta.json non ha carico_t0")
     else:
-        prova("mediane", lambda: mediane_di_riferimento(cartella, t0, run))
+        prova("mediane", lambda: mediane_di_riferimento(cartella, t0, struttura))
         if riga["carico"] == "W2":
             prova("worker", lambda: {"worker_secondi_w2": worker_secondi(
                 cartella, t0, parametri["carichi"], float(parametri["osservabilita"]["intervallo_raccolta_s"]))})
