@@ -191,10 +191,11 @@ reset:
 # ripristino più 2 minuti (in V3 anche finché un ordine aspetta in coda), esportazione e analisi. La versione deve essere già accesa (make v1, v2, v3, v4a o v4s).
 #   make run VERSIONE=V2 GUASTO=F1 CARICO=W1 RITMO=20        GUASTO vuoto: senza guasto; CARICO=W2 vuole MU1=17.7 (la capacità di un worker, D0023)
 #   Ripetizione e altre opzioni:  make run ... RIPETIZIONE=2;  V3 con 1 o 10 worker fissi:  make run VERSIONE=V3 WORKER=10 ...
+#   F7 con le sonde standard (dopo make v2-sonde-standard):  make run VERSIONE=V2 GUASTO=F7 SONDE=standard ...
 run:
 	@test -n "$(VERSIONE)" -a -n "$(CARICO)" || { echo "errore: servono VERSIONE e CARICO, per esempio  make run VERSIONE=V2 GUASTO=F1 CARICO=W1 RITMO=20"; exit 1; }
 	$(PYTHON) ../../harness/run/run.py --versione $(VERSIONE) --carico $(CARICO) \
 		$(if $(GUASTO),--guasto $(GUASTO)) $(if $(RITMO),--ritmo $(RITMO)) $(if $(MU1),--mu1 $(MU1)) \
-		$(if $(RIPETIZIONE),--ripetizione $(RIPETIZIONE)) $(if $(WORKER),--worker $(WORKER))
+		$(if $(RIPETIZIONE),--ripetizione $(RIPETIZIONE)) $(if $(WORKER),--worker $(WORKER)) $(if $(SONDE),--sonde $(SONDE))
 
 .PHONY: immagine cluster controlla prova $(VERSIONI) cnpg keda osservabilita togli giu verifica verifica-m4 reset run

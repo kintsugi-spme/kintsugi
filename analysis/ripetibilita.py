@@ -12,8 +12,9 @@ I numeri sono quelli di risultati.csv (analysis/risultati.py), calcolati allo st
                     più lungo del vero fino alla sua incertezza (harness/faults/arresto.py). Se un run torna disponibile
                     e l'altro no, i due run non sono ripetibili.
 
-I due run devono avere la stessa versione, lo stesso carico e lo stesso guasto, ed essere validi (stato `completato`
-e criteri di validità rispettati): un run scartato non dice nulla sulla ripetibilità.
+I due run devono avere la stessa versione, la stessa variante (worker di V3, sonde di F7), lo stesso carico e lo
+stesso guasto, ed essere validi (stato `completato` e criteri di validità rispettati): un run scartato non dice nulla
+sulla ripetibilità.
 
 Stampa una tabella in Markdown, da copiare nel diario. Codici di uscita: 0 ripetibili, 1 non ripetibili,
 2 non confrontabili (configurazioni diverse, un run non valido, dati che mancano).
@@ -103,7 +104,7 @@ def confronta(cartella_a: Path, cartella_b: Path, parametri: dict) -> dict:
     if cartella_a.resolve() == cartella_b.resolve():
         raise NonConfrontabili("è lo stesso run due volte")
     (meta_a, ra), (meta_b, rb) = leggi_run(cartella_a, parametri), leggi_run(cartella_b, parametri)
-    for chiave in ("versione", "carico", "guasto"):
+    for chiave in ("versione", "variante", "carico", "guasto"):
         if ra[chiave] != rb[chiave]:
             raise NonConfrontabili(f"configurazioni diverse: {chiave} {ra[chiave] or 'nessuno'} e {rb[chiave] or 'nessuno'}")
     for r in (ra, rb):

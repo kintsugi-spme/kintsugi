@@ -73,6 +73,13 @@ def test_configurazioni_diverse_non_si_confrontano(tmp_path):
         confronto(tmp_path, {}, {"guasto": "F1", "fermo_s": (120, 124.3)})
 
 
+def test_varianti_diverse_non_si_confrontano(tmp_path):
+    # le due configurazioni delle sonde di F7 hanno versione, carico e guasto uguali (#161): le distingue la variante
+    f7 = {"guasto": "F7", "fermo_s": (120, 124.3)}
+    with pytest.raises(ripetibilita.NonConfrontabili, match="variante sonde veloci e sonde standard"):
+        confronto(tmp_path, f7 | {"variante": "sonde veloci"}, f7 | {"variante": "sonde standard"})
+
+
 def test_un_run_non_valido_non_si_confronta(tmp_path):
     with pytest.raises(ripetibilita.NonConfrontabili, match="r2 non è valido"):
         confronto(tmp_path, {}, {"stato": "completato con problemi", "criteri": {"valido": False, "motivi": ["cpu"]}})
