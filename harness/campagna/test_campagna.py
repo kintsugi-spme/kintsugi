@@ -7,6 +7,7 @@ orologio. I parametri sono scritti qui (in CI non c'è PyYAML); una prova legge 
 """
 
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -64,7 +65,7 @@ class Finto(campagna.Esecutore):
             coda = self.esiti.get(r.n) if r.n in self.esiti else self.esiti.get(r.configurazione)
             stato, criteri = coda.pop(0) if coda else VALIDO
         codice = {"completato": 0, "completato con problemi": 1, "reset fallito": 2, "guasto fallito": 3,
-                  "CPU alta a riposo": 4}.get(stato, 1)
+                  "CPU alta a riposo": 4, "risparmio energetico non spento": 6}.get(stato, 1)
         meta = {"stato": stato, "motivo": None if stato == "completato" else "un motivo",
                 "criteri_di_validita": None if criteri is None else {"valido": criteri}}
         return campagna.esito_da_meta(f"run-{len(self.lanciati)}", codice, meta)
@@ -105,6 +106,7 @@ def test_il_piano_della_vera_matrice_ha_run_totali_run():
     piano = campagna.costruisci_piano(dati["matrice"])
     assert len(piano) == campagna.run_totali(dati["matrice"]) == 220
     assert len({(r.configurazione, r.ripetizione) for r in piano}) == 220
+    assert [r.configurazione for r in piano if campagna.perche_non_si_lancia(r, dati)] == []  # dalla #161 si lanciano tutti
 
 
 def test_con_lo_stesso_seme_lo_stesso_ordine_con_un_altro_seme_no():
@@ -177,7 +179,9 @@ def test_quello_che_run_py_non_fa_ancora_si_dice_con_il_motivo():
     assert motivo("W2 V3 1 worker") is None and motivo("W2 V3 10 worker") is None  # #130
     assert "da 1 a 10" in motivo("W2 V3 11 worker")
     assert "solo per V3" in motivo("W2 V5 10 worker")
-    assert "sonde standard" in motivo("F7 V2 sonde standard")  # #161
+    assert motivo("F7 V2 sonde standard") is None  # #161
+    assert "solo con il guasto F7" in motivo("F1 V2 sonde standard")
+    assert "non la fa ancora" in motivo("F7 V2 sonde lente")
 
 
 # --- i blocchi ---------------------------------------------------------------------------------------------------------
@@ -245,6 +249,8 @@ def test_al_terzo_tentativo_non_valido_dello_stesso_run_la_campagna_si_ferma(tmp
 @pytest.mark.parametrize("stato,criteri,parola", [
     ("CPU alta a riposo", None, "CPU alta a riposo"),       # codice 4: si chiudono le applicazioni e si rilancia
     ("errore", None, "errore"),                             # run.py si è interrotto
+    ("risparmio energetico non spento", None, "codice 6"),  # si spegne, si attacca il caricatore e si rilancia (#159)
+    ("sonde non verificate", None, "sonde non verificate"),  # codice 5: sul cluster c'è un altro deploy (#161)
     ("completato con problemi", True, "completato con problemi"),  # esportazione con anomalie, criteri rispettati
     ("completato", None, "completato"),                     # validita.py non ha scritto i criteri
 ])
@@ -267,11 +273,11 @@ def test_un_run_di_controllo_non_valido_ferma_il_blocco_prima_della_matrice(tmp_
 
 
 def test_un_blocco_si_ferma_prima_di_un_run_che_run_py_non_sa_ancora_fare(tmp_path):
-    matrice = [{"gruppo": "F7, sonde standard", "ripetizioni": 2, "configurazioni": ["F7 V2 sonde standard"]}]
+    matrice = [{"gruppo": "F7, sonde lente", "ripetizioni": 2, "configurazioni": ["F7 V2 sonde lente"]}]
     amb = Finto()
     c = nuova(tmp_path, p=parametri(matrice=matrice), esecutore=amb)
     motivo = c.blocco()
-    assert "non si può ancora lanciare" in motivo and "sonde standard" in motivo
+    assert "non si può ancora lanciare" in motivo and "sonde lente" in motivo
     assert amb.lanciati == [(0, "W1 V2", 0)]  # solo il controllo
 
 
@@ -342,3 +348,50 @@ def test_si_lancia_solo_dallo_stesso_commit_senza_modifiche(tmp_path):
         riaperta.controlla_codice({"hash": "bbb", "modificato": False})
     with pytest.raises(campagna.ErroreCampagna, match="modifiche"):
         riaperta.controlla_codice({"hash": "aaa", "modificato": None})  # git non risponde: non si sa
+
+
+# --- le sonde di F7 (#161) ---------------------------------------------------------------------------------------------
+
+F7 = [{"gruppo": "F7", "ripetizioni": 2, "configurazioni": ["F7 V2 sonde standard", "F7 V2 sonde veloci"]}]
+
+
+def test_le_sonde_standard_si_accendono_con_il_loro_make_e_poi_si_torna_a_v2(tmp_path):
+    amb = Finto()
+    c = nuova(tmp_path, p=parametri(matrice=F7), esecutore=amb)
+    c.stato["coda"] = [1, 2, 3, 4]  # due run con le standard, poi due con le veloci
+    assert c.blocco().startswith("campagna finita")
+    assert amb.accese == ["V2", "V2-sonde-standard", "V2"]  # il controllo, le standard, di nuovo V2: mai due volte di fila
+
+
+@pytest.mark.parametrize("testo, nome, variante", [
+    ("F7 V2 sonde standard", "V2-standard-F7-W1-r2", "sonde standard"),
+    ("F7 V2 sonde veloci", "V2-veloci-F7-W1-r2", "sonde veloci"),
+    ("F1 V2", "V2-F1-W1-r2", None),
+    ("W2 V3 1 worker", "V3-1w-nessuno-W2-r2", "1 worker"),
+])
+def test_gli_argomenti_della_campagna_danno_in_run_py_lo_stesso_nome_di_run(testo, nome, variante, monkeypatch):
+    # la campagna cerca la cartella del run dalla fine del nome: run.py, dagli argomenti, deve darle quel nome
+    run, p, visti = campagna.modulo_run, parametri(), []
+    p["run"] = {**p["run"], "tempo_massimo_kubectl_s": 10}
+
+    class Spia:
+        meta = {"stato": "completato"}
+
+        def __init__(self, piano, *altro, **opzioni):
+            visti.append(piano)
+
+        def esegui(self):
+            return 0
+
+    r = campagna.RunDelPiano(1, "g", testo, 2, *campagna.leggi_configurazione(testo))
+    monkeypatch.setattr(run, "Run", Spia)
+    monkeypatch.setattr(run, "leggi_parametri", lambda: p)
+    monkeypatch.setattr(run, "info_host", dict)
+    monkeypatch.setattr(run, "info_commit", dict)
+    monkeypatch.setattr(run.shutil, "which", lambda _: None)
+    monkeypatch.setattr(sys, "argv", ["run.py", *campagna.argomenti_di_run(r, p, "locale")])
+    with pytest.raises(SystemExit) as uscita:
+        run.main()
+    assert uscita.value.code == 0
+    assert visti[0].id == campagna.piano_di_run(r, p).id == nome and visti[0].variante == variante
+

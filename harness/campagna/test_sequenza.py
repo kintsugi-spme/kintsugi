@@ -55,6 +55,19 @@ def test_un_run_non_valido_interrompe_la_sequenza():
     assert "rifà tutta la sequenza" in uscita[-1] and "cpu" in uscita[-1]
 
 
+def test_con_il_risparmio_energetico_acceso_la_sequenza_si_ferma_al_primo_run():
+    # #159: run.py esce con 6 senza fare il reset
+    class Acceso(Finto):
+        def esegui(self, r):
+            self.chiamate.append(f"{r.n} {r.configurazione} r{r.ripetizione}")
+            return Esito("run-1", 6, "risparmio energetico non spento", False, None, "spegnilo")
+
+    finto, (confronta, chiesti), uscita = Acceso(), confronto(), []
+    assert sequenza.esegui_sequenza(finto, confronta, parametri(), uscita.append) == 2
+    assert finto.chiamate == ["make V2", "1 W1 V2 r1"] and chiesti == []
+    assert "risparmio energetico non spento, codice 6" in uscita[-1]
+
+
 def test_un_confronto_fuori_tolleranza_esce_con_1():
     confronta, _ = confronto(ripetibili=lambda a: a != "run-4")
     uscita = []

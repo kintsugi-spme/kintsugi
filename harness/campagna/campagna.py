@@ -34,7 +34,8 @@ ricrea con `make`. Ogni run lo fa harness/run/run.py, con il suo reset e i suoi 
                                 coda (D0025); dopo `campagna.tentativi_massimi` tentativi di questo tipo dello stesso
                                 run la campagna si ferma, perché qualcosa non va nell'ambiente (le fermate «da
                                 esaminare» non contano: il run non è stato fatto, o non per colpa del run);
-    da esaminare                CPU alta a riposo (codice 4), errore, esportazione o analisi con anomalie e criteri
+    da esaminare                risparmio energetico non spento (codice 6), CPU alta a riposo (codice 4), sonde non
+                                verificate (codice 5), errore, esportazione o analisi con anomalie e criteri
                                 rispettati, meta.json che non si legge: la campagna si ferma e il run resta il primo
                                 della coda. Si guarda la cartella del run, si sistema e si rilancia.
 
@@ -42,8 +43,10 @@ Un run di controllo non valido ferma il blocco: l'ambiente non è quello degli a
 aggiorna `data/<ambiente>/risultati.csv` con analysis/risultati.py.
 
 run.py fa tutte le versioni, V1-V5, e V3 con 1 e 10 worker fissi (`--worker`, #130): la versione resta V3, accesa
-con `make v3`, e i worker li porta al numero giusto il reset di ogni run. Non fa ancora le sonde standard di F7
-(#161): `--piano` dice quali run non si possono ancora lanciare, e un blocco si ferma prima di uno di questi.
+con `make v3`, e i worker li porta al numero giusto il reset di ogni run. F7 si fa con due configurazioni delle sonde
+(D0007, #161): per le standard la versione si accende con `make v2-sonde-standard`, e al primo run dopo che vuole le
+veloci si ricrea con `make v2`; run.py controlla sul cluster che le sonde accese siano quelle del run. `--piano` dice
+se qualche run della matrice non si può lanciare, e un blocco si ferma prima di uno di questi.
 """
 
 import argparse
@@ -72,6 +75,14 @@ class ErroreCampagna(RuntimeError):
     """La campagna non può andare avanti: il messaggio dice perché e cosa fare."""
 
 
+SONDE_STANDARD = "sonde standard"  # F7 con le sonde standard: stessa versione, un altro deploy (D0007, #161)
+
+
+def sonde_della_variante(variante: str | None) -> str:
+    """«sonde standard» → standard; ogni altro run ha le sonde veloci (D0007)."""
+    return "standard" if variante == SONDE_STANDARD else "veloci"
+
+
 def worker_della_variante(variante: str | None) -> int | None:
     """«1 worker» → 1, «10 worker» → 10 (V3 con worker fissi, D0025). None per «3 worker», che è V3 com'è
     (VARIANTI_PREDEFINITE), e per le varianti che non sono un numero di worker."""
@@ -95,6 +106,11 @@ class RunDelPiano:
     @property
     def controllo(self) -> bool:
         return self.ripetizione == 0
+
+
+def da_accendere(r: RunDelPiano) -> str:
+    """Il `make` di deploy/k8s che accende la configurazione del run: la versione, o V2 con le sonde standard."""
+    return f"{r.versione}-sonde-standard" if r.variante == SONDE_STANDARD else r.versione
 
 
 def leggi_configurazione(testo: str) -> tuple[str, str, str | None, str | None]:
@@ -154,13 +170,14 @@ def piano_di_run(r: RunDelPiano, parametri: dict) -> "modulo_run.Piano":
     ritmo, mu1 = ritmo_e_mu1(r, parametri)
     return modulo_run.Piano(r.versione, r.carico, r.guasto, r.ripetizione, ritmo, mu1, parametri["run"],
                             float(parametri["tempi"]["soglia_secondo_disponibile_percentuale"]),
-                            float(parametri["tempi"]["timeout_client_s"]), worker_della_variante(r.variante))
+                            float(parametri["tempi"]["timeout_client_s"]), worker_della_variante(r.variante),
+                            sonde_della_variante(r.variante))
 
 
 def perche_non_si_lancia(r: RunDelPiano, parametri: dict) -> str | None:
     """None se run.py sa già fare questo run; altrimenti il motivo."""
     worker = worker_della_variante(r.variante)
-    if r.variante not in VARIANTI_PREDEFINITE and worker is None:
+    if r.variante not in VARIANTI_PREDEFINITE | {SONDE_STANDARD} and worker is None:
         return f"variante «{r.variante}»: run.py non la fa ancora"
     try:
         modulo_run.controlla_piano(piano_di_run(r, parametri))
@@ -178,6 +195,8 @@ def argomenti_di_run(r: RunDelPiano, parametri: dict, ambiente: str) -> list[str
         argomenti += ["--worker", str(worker_della_variante(r.variante))]
     if r.guasto:
         argomenti += ["--guasto", r.guasto]
+    if r.variante == SONDE_STANDARD:
+        argomenti += ["--sonde", "standard"]
     if ritmo is not None:
         argomenti += ["--ritmo", f"{ritmo:g}"]
     if mu1 is not None:
@@ -307,8 +326,8 @@ class Campagna:
         if not self.stato["coda"]:
             return "campagna finita: la coda è vuota"
         # il run di controllo: la stessa configurazione all'inizio di ogni blocco, con la versione ricreata da zero
-        self.e.accendi(controllo.versione)
-        accesa = controllo.versione
+        accesa = da_accendere(controllo)
+        self.e.accendi(accesa)
         partenza = self.e.orologio()
         esito = self.e.esegui(controllo)
         self.annota(controllo, esito, numero, partenza)
@@ -323,9 +342,9 @@ class Campagna:
             if motivo is not None:
                 raise ErroreCampagna(f"il prossimo run della coda (n. {r.n}, «{r.configurazione}», ripetizione "
                                      f"{r.ripetizione}) non si può ancora lanciare: {motivo}")
-            if r.versione != accesa:
-                self.e.accendi(r.versione)
-                accesa = r.versione
+            if da_accendere(r) != accesa:
+                accesa = da_accendere(r)
+                self.e.accendi(accesa)
             partenza = self.e.orologio()
             esito = self.e.esegui(r)
             self.annota(r, esito, numero, partenza)
