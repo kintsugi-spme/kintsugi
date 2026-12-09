@@ -115,7 +115,8 @@ class Finto(run.Ambiente):
     def __init__(self, esito_reset=None, durata_guasto=4.3, carico_che_non_parte=False, durata_propria=None,
                  codice_guasto=0, guasto_senza_json=False, coda_vuota_dopo=None, broker_muto=False, json_subito=False,
                  prima_lenta=None, intermittente=False, analisi=None, criteri=CRITERI_BUONI, risparmio_che_si_accende=False, cpu_a_riposo=(8.0,) * 8,
-                 sonde=None):
+                 sonde=None, risparmio_prima=False):
+        self.risparmio_prima = risparmio_prima  # il risparmio energetico prima del reset (None: `pmset` muto)
         self.sonde = sonde  # quello che il controllo delle sonde risponde (o l'errore che solleva); None: quelle del run
         self.t = INIZIO
         self.valori_a_riposo = list(cpu_a_riposo)  # la CPU del Mac prima del reset, un valore ogni 1,25 s
@@ -164,6 +165,9 @@ class Finto(run.Ambiente):
         if isinstance(self.sonde, Exception):
             raise self.sonde
         return self.sonde or {"configurazione": piano.sonde, "pronta_periodo_s": 1, "viva_periodo_s": 2, "problemi": []}
+
+    def risparmio_energetico(self):
+        return self.risparmio_prima
 
     def stato_computer(self):
         return {"swap": "total = 2048.00M  used = 1117.50M  free = 930.50M  (encrypted)", "swap_usata_mib": 1117.5,
@@ -277,6 +281,32 @@ def test_con_il_reset_fallito_il_run_non_parte_e_meta_dice_perche(tmp_path):
     assert meta["stato"] == "reset fallito"
     assert "D0006 lo vuole su calcolo" in meta["motivo"]
     assert meta["reset"]["problemi"] and meta["versione"] == "V2"
+
+
+@pytest.mark.parametrize("acceso,parole", [(True, "risparmio energetico del Mac è acceso"), (None, "`pmset -g` non risponde")])
+def test_con_il_risparmio_energetico_non_spento_il_run_non_parte_e_non_fa_il_reset(tmp_path, acceso, parole):
+    # #159: il 03/12 due run hanno fatto tutto il carico e sono stati scartati alla fine
+    amb = Finto(risparmio_prima=acceso)
+    codice, _, meta = esegui(tmp_path, amb)
+    assert codice == run.RISPARMIO_NON_SPENTO == 6
+    assert amb.chiamate == []  # né la CPU a riposo, né il reset, né il carico
+    assert meta["stato"] == "risparmio energetico non spento"
+    assert parole in meta["motivo"] and "attacca il caricatore" in meta["motivo"]
+    assert "reset" not in meta and "cpu_a_riposo" not in meta and "ts_fine" in meta
+
+
+def test_il_risparmio_energetico_si_controlla_anche_senza_il_controllo_della_cpu(tmp_path):
+    amb = Finto(risparmio_prima=True)
+    r = run.Run(piano(), amb, tmp_path / "data" / "locale" / "20261209-100000-prova", controllo_cpu=False)
+    assert r.esegui() == run.RISPARMIO_NON_SPENTO and amb.chiamate == []
+
+
+@pytest.mark.parametrize("uscita,atteso", [(" lowpowermode         0\n", False), (" lowpowermode         1\n", True), ("", None)])
+def test_il_risparmio_energetico_prima_del_run_si_legge_da_pmset(monkeypatch, uscita, atteso):
+    chiesti = []
+    monkeypatch.setattr(run.scalata, "comando", lambda *argomenti: chiesti.append(argomenti) or uscita)
+    assert run.AmbienteReale.risparmio_energetico(None) is atteso
+    assert chiesti == [("pmset", "-g")]
 
 
 def test_con_la_cpu_alta_a_riposo_il_run_non_parte_e_non_fa_il_reset(tmp_path):

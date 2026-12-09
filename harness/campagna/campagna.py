@@ -34,10 +34,10 @@ ricrea con `make`. Ogni run lo fa harness/run/run.py, con il suo reset e i suoi 
                                 coda (D0025); dopo `campagna.tentativi_massimi` tentativi di questo tipo dello stesso
                                 run la campagna si ferma, perché qualcosa non va nell'ambiente (le fermate «da
                                 esaminare» non contano: il run non è stato fatto, o non per colpa del run);
-    da esaminare                CPU alta a riposo (codice 4), sonde non verificate (codice 5), errore, esportazione o
-                                analisi con anomalie e criteri rispettati, meta.json che non si legge: la campagna si
-                                ferma e il run resta il primo della coda. Si guarda la cartella del run, si sistema e
-                                si rilancia.
+    da esaminare                risparmio energetico non spento (codice 6), CPU alta a riposo (codice 4), sonde non
+                                verificate (codice 5), errore, esportazione o analisi con anomalie e criteri
+                                rispettati, meta.json che non si legge: la campagna si ferma e il run resta il primo
+                                della coda. Si guarda la cartella del run, si sistema e si rilancia.
 
 Un run di controllo non valido ferma il blocco: l'ambiente non è quello degli altri blocchi. A fine blocco si
 aggiorna `data/<ambiente>/risultati.csv` con analysis/risultati.py.
