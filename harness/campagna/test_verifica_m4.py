@@ -153,6 +153,34 @@ def test_v5_senza_worker_secondi():
     assert g.stato == FALLITO and "i worker-secondi non si calcolano (worker: serie mancante)" in g.righe[4]
 
 
+def banco_su(cartella):
+    """Il banco vero, che legge i file dei run da `cartella`."""
+    banco = verifica_m4.BancoReale(parametri(), "prova")
+    banco.cartella_dati = cartella
+    return banco
+
+
+@pytest.mark.parametrize("meta_scritto", [None, '{"stato":'])  # il file manca, o è rimasto a metà
+def test_un_run_senza_meta_non_interrompe_la_verifica_ma_va_rifatto(tmp_path, meta_scritto):
+    (tmp_path / "F4-V4a-r1").mkdir()
+    if meta_scritto:
+        (tmp_path / "F4-V4a-r1" / "meta.json").write_text(meta_scritto, encoding="utf-8")
+    g = verifica_m4.criterio_4([("F4 V4a", 1, "F4-V4a-r1")], banco_su(tmp_path), parametri())
+    assert g.stato == FALLITO and "il run non vale (meta.json manca o non si legge): va rifatto" in g.righe[0]
+    fatti = {n: "F4-V4a-r1" for n in verifica_m4.RUN_F1}
+    assert verifica_m4.criterio_3(fatti, banco_su(tmp_path)).stato == FALLITO
+
+
+@pytest.mark.parametrize("istanze, cosa", [((), "0 serie"), (("a", "b"), "2 serie")])
+def test_v5_dice_quante_serie_dei_worker_ha_trovato(tmp_path, istanze, cosa):
+    (tmp_path / "W2-V5-r1").mkdir()
+    righe = ["ts,metrica,etichette,valore"] + [f"2026-12-07T15:00:00+00:00,kube_deployment_status_replicas_ready,"
+                                                 f"deployment=worker;instance={i},1" for i in istanze]
+    (tmp_path / "W2-V5-r1" / "prometheus.csv").write_text("\n".join(righe) + "\n", encoding="utf-8")
+    _, guai = verifica_m4.scalatura_di_v5(banco_su(tmp_path), "W2-V5-r1", {"worker_secondi_w2": 1.0}, parametri())
+    assert len(guai) == 1 and cosa in guai[0] and "deployment worker" in guai[0]
+
+
 def test_un_fermo_fuori_dalla_previsione_va_spiegato_ma_non_ferma():
     g = giudica(Finto(fermi={"F1-V2-r2": 0.518}), {1, 2, 3, 5})
     assert g[3].stato == DA_SPIEGARE and any("0.518 s" in r and "spiegata" in r for r in g[3].righe)

@@ -138,14 +138,20 @@ def inizio_picco_s(cartella: Path, carichi: dict) -> float:
     return float(tratti[1]["inizio_s"])
 
 
-def worker_secondi(cartella: Path, t0: float, carichi: dict, passo_s: float) -> float:
-    serie = capacita.leggi_prometheus(cartella)
-    pronti = [punti for (metrica, testo), punti in serie.items()
+def worker_pronti(cartella: Path) -> list[tuple[float, float]]:
+    """La serie (istante, copie pronte) del Deployment worker in `prometheus.csv`. Ne serve una sola: nessuna o più
+    di una (per esempio dopo un riavvio di kube-state-metrics) sono un errore che dice quante sono."""
+    pronti = [punti for (metrica, testo), punti in capacita.leggi_prometheus(cartella).items()
               if metrica == WORKER_PRONTI and capacita.etichette(testo).get("deployment") == "worker"]
     if len(pronti) != 1:
         raise ErroreDati(f"prometheus.csv: {len(pronti)} serie di {WORKER_PRONTI} per il deployment worker, ne serve una")
+    return pronti[0]
+
+
+def worker_secondi(cartella: Path, t0: float, carichi: dict, passo_s: float) -> float:
+    pronti = worker_pronti(cartella)
     da = t0 + inizio_picco_s(cartella, carichi)
-    return round(integrale(pronti[0], da, da + 60 * float(carichi["w2_finestra_costo_min"]), passo_s), 1)
+    return round(integrale(pronti, da, da + 60 * float(carichi["w2_finestra_costo_min"]), passo_s), 1)
 
 
 def riga_del_run(cartella: Path, meta: dict, parametri: dict) -> dict:

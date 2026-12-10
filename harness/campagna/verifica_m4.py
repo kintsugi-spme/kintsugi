@@ -73,7 +73,8 @@ class Banco(Esecutore):
     def svuota(self, lavoratori: int) -> str | None: ...  # svuotamento.py: il nome della cartella della misura
     def capacita(self, cartella: str) -> dict | None: ...  # il suo capacita_worker.json
     def eventi(self, run_id: str) -> list[dict]: ...  # le righe di events.csv (ts, motivo, oggetto, messaggio)
-    def worker_pronti(self, run_id: str) -> list[tuple[float, float]]: ...  # (istante, copie pronte del Deployment worker)
+    # (istante, copie pronte del Deployment worker); risultati.ErroreDati se la serie non è una sola
+    def worker_pronti(self, run_id: str) -> list[tuple[float, float]]: ...
 
 
 def run_singolo(configurazione: str) -> RunDelPiano:
@@ -180,10 +181,13 @@ def scalatura_di_v5(banco: Banco, run_id: str, riga: dict, parametri: dict) -> t
     """(cosa si è visto, cosa non va) in un run W2 di V5: i worker pronti partono dal minimo, salgono sopra e a fine
     run sono tornati al minimo; i worker-secondi si calcolano."""
     minimo = int(parametri["versioni"]["worker_v5_min"])
-    serie = [valore for _, valore in banco.worker_pronti(run_id)]
+    try:
+        serie, perche = [valore for _, valore in banco.worker_pronti(run_id)], "prometheus.csv non ha la serie dei worker pronti"
+    except risultati.ErroreDati as errore:
+        serie, perche = [], str(errore)
     visto, guai = [], []
     if not serie:
-        guai.append("prometheus.csv non ha la serie dei worker pronti")
+        guai.append(perche)
     else:
         visto.append(f"worker pronti: {serie[0]:g} all'inizio, al massimo {max(serie):g}, {serie[-1]:g} alla fine (minimo {minimo})")
         if serie[0] != minimo:
@@ -309,7 +313,11 @@ class BancoReale(EsecutoreReale, Banco):
             return None
 
     def riga(self, run_id: str) -> dict:
-        return risultati.riga_del_run(self.cartella_dati / run_id, self.meta(run_id) or {}, self.parametri)
+        meta = self.meta(run_id)
+        if not meta:  # run.py ha creato la cartella ma si è fermato prima di scrivere meta.json, o il file è a metà
+            perche = "meta.json manca o non si legge"
+            return {"valido": 0, "motivo": perche, "problemi": perche}
+        return risultati.riga_del_run(self.cartella_dati / run_id, meta, self.parametri)
 
     def confronta(self, run_a: str, run_b: str) -> dict:
         return ripetibilita.confronta(self.cartella_dati / run_a, self.cartella_dati / run_b, self.parametri)
@@ -335,13 +343,7 @@ class BancoReale(EsecutoreReale, Banco):
             return []
 
     def worker_pronti(self, run_id: str) -> list[tuple[float, float]]:
-        try:
-            serie = risultati.capacita.leggi_prometheus(self.cartella_dati / run_id)
-        except risultati.ErroreDati:
-            return []
-        pronti = [punti for (metrica, testo), punti in serie.items() if metrica == risultati.WORKER_PRONTI
-                  and risultati.capacita.etichette(testo).get("deployment") == "worker"]
-        return pronti[0] if len(pronti) == 1 else []
+        return risultati.worker_pronti(self.cartella_dati / run_id)
 
 
 def leggi_criteri(testo: str) -> set[int]:
