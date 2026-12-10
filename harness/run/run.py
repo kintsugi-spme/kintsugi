@@ -14,6 +14,9 @@ Crea `data/locale/<run-id>/` e, nell'ordine:
      risparmio energetico del Mac (`pmset -g`, #159): se è acceso, o `pmset` non risponde, il run non parte
      (`stato: risparmio energetico non spento`, codice 6), perché verrebbe scartato a fine run dal criterio
      `risparmio_energetico`, che resta (può accendersi anche durante il run). Poi
+     guarda sul cluster che Grafana sia spenta (`make grafana`, D0019, #115): se c'è un suo pod, o non si riesce a
+     saperlo, il run non parte (`stato: Grafana non spenta`, codice 7), perché il carico di fondo sul computer non
+     sarebbe quello degli altri run. Poi
      misura la CPU del Mac a riposo per `run.cpu_riposo_misura_s` secondi (`riposo.csv`, #154): se la media
      raggiunge `run.cpu_riposo_massima_percentuale` il run non parte (`stato: CPU alta a riposo`, codice 4): il Mac
      non è nelle condizioni di misura (altre applicazioni aperte) e il run rischierebbe di essere scartato dal
@@ -101,6 +104,9 @@ CAMPIONI_RIPOSO_MINIMI = 3  # con meno valori della CPU a riposo (top che non ri
 CPU_ALTA_A_RIPOSO = 4  # il codice di uscita quando il run non parte per la CPU del Mac
 SONDE_NON_VERIFICATE = 5  # il codice di uscita quando sul cluster non ci sono le sonde dichiarate
 RISPARMIO_NON_SPENTO = 6  # il codice di uscita quando il run non parte per il risparmio energetico del Mac
+GRAFANA_NON_SPENTA = 7  # il codice di uscita quando il run non parte perché sul cluster c'è Grafana (D0019)
+# dove `make grafana` mette i suoi pod (deploy/k8s/grafana/): namespace ed etichetta
+CERCA_GRAFANA = ["-n", "osservabilita", "get", "pods", "-l", "app=grafana", "-o", "name"]
 # le configurazioni delle sonde dell'API (D0007) -> il nome in `sonde.sonda_<nome>_*` di config/parametri.yaml
 SONDE = {"veloci": "veloce", "standard": "standard"}
 
@@ -375,6 +381,7 @@ class Ambiente:
     def reset(self, piano: Piano) -> dict: ...
     def controlla_sonde(self, piano: Piano) -> dict: ...  # le sonde dell'API accese sul cluster contro quelle del run
     def risparmio_energetico(self) -> bool | None: ...  # prima di tutto; None: `pmset` non risponde
+    def grafana_accesa(self) -> bool: ...  # c'è un pod di Grafana sul cluster; prima del reset
     def cpu_a_riposo(self, cartella: Path, secondi: float) -> list[float]: ...  # la CPU del Mac prima del reset (riposo.csv)
     def stato_computer(self) -> dict: ...  # swap, carico e risparmio energetico del Mac, all'inizio e alla fine del carico
     def avvia_campionamento(self, cartella: Path): ...  # la CPU del computer in host.csv; .ferma()
@@ -413,6 +420,13 @@ class Run:
         if motivo:
             self.scrivi_meta(stato="risparmio energetico non spento", motivo=motivo, ts_fine=come_testo(a.orologio()))
             return RISPARMIO_NON_SPENTO
+        try:
+            motivo = ("Grafana è accesa: toglila con `make grafana-togli` (deploy/k8s)" if a.grafana_accesa() else None)
+        except (subprocess.SubprocessError, OSError) as errore:
+            motivo = f"non riesco a sapere se Grafana è accesa: {getattr(errore, 'stderr', None) or errore}"
+        if motivo:
+            self.scrivi_meta(stato="Grafana non spenta", motivo=motivo, ts_fine=come_testo(a.orologio()))
+            return GRAFANA_NON_SPENTA
         if self.controllo_cpu:
             secondi = float(p.run["cpu_riposo_misura_s"])
             riposo = giudica_cpu_a_riposo(a.cpu_a_riposo(self.cartella, secondi), secondi,
@@ -608,6 +622,9 @@ class AmbienteReale(Ambiente):
     def controlla_sonde(self, piano: Piano) -> dict:
         testo = self.kubectl(["get", "deployment", "api", "-o", "json"], self.tempo_massimo_kubectl_s)
         return giudica_sonde(json.loads(testo), piano.versione, piano.sonde, leggi_parametri()["sonde"])
+
+    def grafana_accesa(self) -> bool:
+        return bool(self.kubectl(CERCA_GRAFANA, self.tempo_massimo_kubectl_s).strip())
 
     def stato_computer(self) -> dict:
         return stato_computer()

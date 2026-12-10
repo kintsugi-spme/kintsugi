@@ -10,9 +10,11 @@ import dataclasses
 import json
 import os
 import socket
+import subprocess
 import sys
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 
 import pytest
 
@@ -115,7 +117,8 @@ class Finto(run.Ambiente):
     def __init__(self, esito_reset=None, durata_guasto=4.3, carico_che_non_parte=False, durata_propria=None,
                  codice_guasto=0, guasto_senza_json=False, coda_vuota_dopo=None, broker_muto=False, json_subito=False,
                  prima_lenta=None, intermittente=False, analisi=None, criteri=CRITERI_BUONI, risparmio_che_si_accende=False, cpu_a_riposo=(8.0,) * 8,
-                 sonde=None, risparmio_prima=False):
+                 sonde=None, risparmio_prima=False, grafana=False):
+        self.grafana = grafana  # c'è Grafana sul cluster (o l'errore che il controllo solleva)
         self.risparmio_prima = risparmio_prima  # il risparmio energetico prima del reset (None: `pmset` muto)
         self.sonde = sonde  # quello che il controllo delle sonde risponde (o l'errore che solleva); None: quelle del run
         self.t = INIZIO
@@ -168,6 +171,12 @@ class Finto(run.Ambiente):
 
     def risparmio_energetico(self):
         return self.risparmio_prima
+
+    def grafana_accesa(self):
+        self.chiamate.append("grafana")
+        if isinstance(self.grafana, Exception):
+            raise self.grafana
+        return self.grafana
 
     def stato_computer(self):
         return {"swap": "total = 2048.00M  used = 1117.50M  free = 930.50M  (encrypted)", "swap_usata_mib": 1117.5,
@@ -237,8 +246,8 @@ def test_il_guasto_e_al_minuto_2_del_carico_e_il_run_finisce_due_minuti_dopo_il_
     assert meta["fine_osservazione"]["motivo"] == "ripristino più osservazione"
     assert amb.fermato_alle == pytest.approx(ripristino + 120, abs=1.5)  # non il tetto di 10 minuti
     assert amb.fermato_alle - t0 < 60 * RUN["tetto_min"]
-    # prima la CPU a riposo e il reset, poi il campionamento della CPU e il carico, il guasto in mezzo, il campionamento finisce con il carico
-    assert amb.chiamate == ["riposo", "reset", "sonde", "campionamento", "carico", "guasto", "campionamento fermato", "analisi"]
+    # prima Grafana spenta, la CPU a riposo e il reset, poi il campionamento della CPU e il carico, il guasto in mezzo, il campionamento finisce con il carico
+    assert amb.chiamate == ["grafana", "riposo", "reset", "sonde", "campionamento", "carico", "guasto", "campionamento fermato", "analisi"]
 
 
 def test_il_ripristino_si_riconosce_durante_il_run_con_la_regola_di_fermo_py(tmp_path):
@@ -277,7 +286,7 @@ def test_con_il_reset_fallito_il_run_non_parte_e_meta_dice_perche(tmp_path):
     amb = Finto(esito_reset={"durata_s": 9.0, "problemi": ["api-1 sta sul nodo dati, D0006 lo vuole su calcolo"]})
     codice, _, meta = esegui(tmp_path, amb)
     assert codice == 2
-    assert amb.chiamate == ["riposo", "reset"]  # niente carico, niente guasto
+    assert amb.chiamate == ["grafana", "riposo", "reset"]  # niente carico, niente guasto
     assert meta["stato"] == "reset fallito"
     assert "D0006 lo vuole su calcolo" in meta["motivo"]
     assert meta["reset"]["problemi"] and meta["versione"] == "V2"
@@ -301,6 +310,40 @@ def test_il_risparmio_energetico_si_controlla_anche_senza_il_controllo_della_cpu
     assert r.esegui() == run.RISPARMIO_NON_SPENTO and amb.chiamate == []
 
 
+@pytest.mark.parametrize("grafana,parole", [
+    (True, "Grafana è accesa: toglila con `make grafana-togli`"),
+    (subprocess.CalledProcessError(1, "kubectl", stderr="connessione rifiutata"), "non riesco a sapere se Grafana è accesa")])
+def test_con_grafana_accesa_o_non_verificabile_il_run_non_parte_e_non_fa_il_reset(tmp_path, grafana, parole):
+    amb = Finto(grafana=grafana)
+    codice, _, meta = esegui(tmp_path, amb)
+    assert codice == run.GRAFANA_NON_SPENTA == 7
+    assert meta["stato"] == "Grafana non spenta" and parole in meta["motivo"]
+    assert amb.chiamate == ["grafana"]  # né la CPU a riposo, né il reset, né il carico
+
+
+@pytest.mark.parametrize("uscita,accesa", [("", False), ("\n", False), ("pod/grafana-6d4b9-x2lkq\n", True)])
+def test_grafana_si_cerca_tra_i_pod_del_namespace_dell_osservabilita(uscita, accesa):
+    chiamate = []
+
+    class Ambiente:
+        tempo_massimo_kubectl_s = 9
+
+        def kubectl(self, parametri, tempo_massimo_s):
+            chiamate.append((parametri, tempo_massimo_s))
+            return uscita
+
+    assert run.AmbienteReale.grafana_accesa(Ambiente()) is accesa
+    assert chiamate == [(run.CERCA_GRAFANA, 9)]
+
+
+def test_il_run_cerca_grafana_dove_la_mettono_i_suoi_manifest():
+    # un nome o un'etichetta cambiati nei manifest spegnerebbero il controllo senza alcun errore
+    cartella = Path(__file__).resolve().parents[2] / "deploy" / "k8s" / "grafana"
+    assert "namespace: osservabilita\n" in (cartella / "kustomization.yaml").read_text(encoding="utf-8")
+    assert "      labels:\n        app: grafana\n" in (cartella / "grafana.yaml").read_text(encoding="utf-8")
+    assert run.CERCA_GRAFANA[1] == "osservabilita" and "app=grafana" in run.CERCA_GRAFANA
+
+
 @pytest.mark.parametrize("uscita,atteso", [(" lowpowermode         0\n", False), (" lowpowermode         1\n", True), ("", None)])
 def test_il_risparmio_energetico_prima_del_run_si_legge_da_pmset(monkeypatch, uscita, atteso):
     chiesti = []
@@ -314,7 +357,7 @@ def test_con_la_cpu_alta_a_riposo_il_run_non_parte_e_non_fa_il_reset(tmp_path):
     amb = Finto(cpu_a_riposo=(35.0, 38.0, 41.0, 36.0, 40.0, 37.0, 39.0, 38.0))
     codice, _, meta = esegui(tmp_path, amb)
     assert codice == run.CPU_ALTA_A_RIPOSO == 4
-    assert amb.chiamate == ["riposo"]  # niente reset, niente carico
+    assert amb.chiamate == ["grafana", "riposo"]  # niente reset, niente carico
     assert meta["stato"] == "CPU alta a riposo" and "reset" not in meta
     assert meta["cpu_a_riposo"]["media_percentuale"] == 38.0 and meta["cpu_a_riposo"]["campioni"] == 8
     assert not meta["cpu_a_riposo"]["parte"] and "38 %" in meta["motivo"] and "chiudi le altre applicazioni" in meta["motivo"]
@@ -325,7 +368,7 @@ def test_con_la_cpu_bassa_a_riposo_il_run_parte_come_prima(tmp_path):
     amb = Finto(cpu_a_riposo=(12.0, 15.0, 9.0, 14.0, 11.0, 13.0, 10.0))
     codice, _, meta = esegui(tmp_path, amb)
     assert codice == 0 and meta["stato"] == "completato"
-    assert amb.chiamate[:2] == ["riposo", "reset"]
+    assert amb.chiamate[:3] == ["grafana", "riposo", "reset"]
     assert meta["cpu_a_riposo"] == {"campioni": 7, "secondi": 10.0, "soglia_percentuale": 20.0, "media_percentuale": 12.0,
                                     "parte": True}
 
@@ -334,14 +377,14 @@ def test_alla_soglia_il_run_non_parte(tmp_path):
     # come il criterio `cpu` di validita.py: un run che la raggiunge non vale
     amb = Finto(cpu_a_riposo=(20.0,) * 8)
     codice, _, meta = esegui(tmp_path, amb)
-    assert codice == 4 and amb.chiamate == ["riposo"]
+    assert codice == 4 and amb.chiamate == ["grafana", "riposo"]
 
 
 def test_se_la_cpu_a_riposo_non_si_misura_il_run_non_parte(tmp_path):
     # top non ha risposto: meno di 3 valori in 10 s. Non si sa, quindi non si parte (come «non verificabile» in validita.py)
     amb = Finto(cpu_a_riposo=(5.0, 6.0))
     codice, _, meta = esegui(tmp_path, amb)
-    assert codice == 4 and amb.chiamate == ["riposo"]
+    assert codice == 4 and amb.chiamate == ["grafana", "riposo"]
     assert "non si è potuta misurare" in meta["motivo"] and "2 valori" in meta["motivo"]
 
 
@@ -367,7 +410,7 @@ def test_un_reset_che_si_interrompe_con_un_errore_ferma_il_run(tmp_path):
     amb = Finto(esito_reset=run.modulo_reset.ErroreReset("i pod non spariscono entro 180 s"))
     codice, _, meta = esegui(tmp_path, amb)
     assert codice == 2 and meta["stato"] == "reset fallito" and "180 s" in meta["motivo"]
-    assert amb.chiamate == ["riposo", "reset"]
+    assert amb.chiamate == ["grafana", "riposo", "reset"]
 
 
 def test_se_jmeter_non_invia_nulla_il_run_finisce_con_errore(tmp_path):
@@ -1032,7 +1075,7 @@ def test_un_run_con_le_sonde_sbagliate_non_parte_e_meta_dice_perche(tmp_path):
     assert codice == run.SONDE_NON_VERIFICATE == 5
     assert meta["stato"] == "sonde non verificate" and "make v2-sonde-standard" in meta["motivo"]
     assert (meta["variante"], meta["sonde"]["pronta_periodo_s"]) == ("sonde standard", 1)
-    assert amb.chiamate == ["riposo", "reset", "sonde"]  # niente carico né guasto
+    assert amb.chiamate == ["grafana", "riposo", "reset", "sonde"]  # niente carico né guasto
 
 
 def test_sonde_che_non_si_leggono_il_run_non_parte(tmp_path):

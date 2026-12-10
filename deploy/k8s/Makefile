@@ -142,7 +142,7 @@ ATTESA_KEDA := 600s
 osservabilita: cluster
 	$(PYTHON) parametri.py >/dev/null
 	$(KUBECTL) apply -k osservabilita >/dev/null
-	$(KUBECTL) -n osservabilita wait --for=condition=Available deployment --all --timeout=$(ATTESA_KEDA)
+	$(KUBECTL) -n osservabilita wait --for=condition=Available deployment/prometheus deployment/kube-state-metrics --timeout=$(ATTESA_KEDA)
 
 # Grafana (issue #115): un cruscotto per guardare un run, su http://localhost:3000 (la porta è mappata in
 # kind-cluster.yaml). Si installa solo a richiesta e non serve alle misure: si toglie prima della campagna, perché il

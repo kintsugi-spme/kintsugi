@@ -59,7 +59,21 @@ def test_la_cpu_si_media_su_un_minuto():
 def test_ogni_grafico_usa_la_sorgente_dati_del_repository():
     sorgente = (GRAFANA / "sorgente.modello.yml").read_text(encoding="utf-8")
     uid = re.search(r"^\s+uid: (\S+)$", sorgente, re.MULTILINE).group(1)
-    assert all(p["datasource"]["uid"] == uid for p in cruscotto()["panels"])
+    for pannello in cruscotto()["panels"]:
+        assert pannello["datasource"]["uid"] == uid, pannello["title"]
+        # Grafana interroga la sorgente scritta nella singola interrogazione, non quella del pannello
+        for interrogazione in pannello["targets"]:
+            assert interrogazione["datasource"]["uid"] == uid, f"{pannello['title']}: {interrogazione['refId']}"
+
+
+def test_un_cambio_di_versione_aspetta_prometheus_e_kube_state_metrics_non_grafana():
+    # con `deployment --all` una Grafana che non parte farebbe fallire ogni `make v1` … `make v5`
+    [attesa] = [r for r in (K8S / "Makefile").read_text(encoding="utf-8").splitlines()
+                if "-n osservabilita wait" in r]
+    nomi = {m for f in (K8S / "osservabilita").glob("*.yaml")
+            for m in re.findall(r"^kind: Deployment\nmetadata:\n  name: (\S+)", f.read_text(encoding="utf-8"), re.MULTILINE)}
+    assert nomi == {"prometheus", "kube-state-metrics"}  # un Deployment nuovo va aggiunto anche all'attesa
+    assert set(re.findall(r"deployment/(\S+)", attesa)) == nomi and "--all" not in attesa
 
 
 def test_la_porta_del_service_e_quella_che_kind_porta_sul_computer():

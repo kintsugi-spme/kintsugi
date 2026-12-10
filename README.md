@@ -223,7 +223,7 @@ python3 ../../harness/client/cliente.py --url http://localhost:8080/ordini --ric
 python3 ../../harness/jmeter/carico.py --ritmo 50 --durata 180 --uscita <cartella>/client.csv   # JMeter 5.5 o più
 python3 ../../harness/jmeter/carico.py --profilo w2 --mu1 17.7 --uscita <cartella>/client.csv   # W2: base, picco, base
 make osservabilita  # Prometheus e kube-state-metrics sul nodo dati (D0019); lo fanno anche make v1 … make v5
-make grafana    # un cruscotto per guardare un run, su http://localhost:3000; non serve alle misure: make grafana-togli prima della campagna
+make grafana    # un cruscotto per guardare un run, su http://localhost:3000; non serve alle misure: con Grafana accesa un run non parte (make grafana-togli)
 make togli      # toglie la versione accesa, dati compresi; il cluster, l'operatore di V4, KEDA e l'osservabilità restano
 make verifica   # i criteri di F3: V1-V3 funzionano e un crash F1 dà fermo e ripristino con i millisecondi (circa 10 minuti)
 make verifica-m4   # i cinque criteri di F4, prima della campagna; file e riassunto in data/verifica-m4-<ora>/ (circa un'ora)

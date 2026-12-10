@@ -16,6 +16,8 @@ Prometheus raccoglie le metriche ogni 5~s: il picco del carico W2, di 60~s, ha 1
 L'applicazione non espone metriche proprie. Le riprove dei worker si contano dal loro log, che scrive ogni tentativo con il codice dell'ordine; il tempo passato in coda da ogni ordine è la differenza tra ricezione e salvataggio, già nel database.
 
 \conseguenze
-Prometheus e kube-state-metrics restano accesi anche tra un cambio di versione e l'altro e durante le misure di capacità, così ogni versione si misura con lo stesso carico di fondo sul computer. Grafana, che mostra gli stessi dati in grafici (un cruscotto per guardare un run), non serve alle misure: si installa solo a richiesta (\texttt{make grafana}) e si toglie prima della campagna, perché il carico di fondo resti quello di sempre. Su AWS si usa la stessa configurazione.
+Prometheus e kube-state-metrics restano accesi anche tra un cambio di versione e l'altro e durante le misure di capacità, così ogni versione si misura con lo stesso carico di fondo sul computer. Grafana, che mostra gli stessi dati in grafici (un cruscotto per guardare un run), non serve alle misure: si installa solo a richiesta (\texttt{make grafana}) e si toglie prima della campagna, perché il carico di fondo resti quello di sempre. Grafana accesa durante un run cambierebbe quel carico di fondo: \texttt{harness/run/run.py} lo controlla prima del reset e, se trova un suo pod, il run non parte.
+
+Su AWS si usa la stessa configurazione, ma Grafana si guarda in un altro modo. L'accesso è senza password, quindi non si apre nessuna porta verso Internet (le regole di rete dei nodi restano chiuse sulla porta di Grafana) e ci si arriva solo con un tunnel di Kubernetes, che passa dal server del cluster con le credenziali di chi vi ha accesso: \texttt{kubectl -n osservabilita port-forward deployment/grafana 3000:3000}, poi \texttt{http://localhost:3000}.
 
 \end{decisione}

@@ -24,6 +24,7 @@ spec:
           image: grafana/grafana:12.4.9
           env:
             # Si guarda senza password, in sola lettura: la porta è esposta solo su 127.0.0.1 (kind-cluster.yaml).
+            # Su AWS non si apre nessuna porta: si guarda con `kubectl port-forward` (D0019).
             # Senza modulo di accesso né autenticazione di base, la password predefinita di `admin` non apre niente.
             - { name: GF_AUTH_ANONYMOUS_ENABLED, value: "true" }
             - { name: GF_AUTH_ANONYMOUS_ORG_ROLE, value: Viewer }
