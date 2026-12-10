@@ -1,0 +1,31 @@
+# Grafana (issue #115): un cruscotto per guardare un run, con i dati di Prometheus (D0019). Non serve alle misure, quindi
+# non è parte di `make osservabilita`: si installa a richiesta e si toglie prima della campagna.
+# Il namespace lo crea `make osservabilita`: qui non c'è, così togliere Grafana non tocca Prometheus.
+#
+# Da deploy/k8s:
+#   make grafana         la installa o la aggiorna: http://localhost:3000
+#   make grafana-togli   la toglie
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: osservabilita
+
+resources:
+  - grafana.yaml
+
+# sorgente.yml non si scrive a mano: lo genera deploy/k8s/parametri.py da sorgente.modello.yml.
+configMapGenerator:
+  - name: grafana-sorgente
+    files:
+      - sorgente.yml
+  - name: grafana-fornitore
+    files:
+      - fornitore.yml
+  - name: grafana-cruscotti
+    files:
+      - run.json
+
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: kintsugi-osservabilita
+      app.kubernetes.io/name: grafana
