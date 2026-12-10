@@ -6,11 +6,11 @@ generato (configMapGenerator) distribuisce ai pod. Gli overlay leggono da quel C
 che non sono variabili d'ambiente, come le copie dell'API (overlays/v2). Nessun numero si riscrive a mano
 nei manifest.
 
-  python3 deploy/k8s/parametri.py             scrive deploy/k8s/base/parametri.env e osservabilita/prometheus.yml
+  python3 deploy/k8s/parametri.py             scrive base/parametri.env, osservabilita/prometheus.yml e grafana/sorgente.yml
   python3 deploy/k8s/parametri.py --controlla esce con codice 1 se un file non coincide con parametri.yaml
 
-La configurazione di Prometheus è un testo unico, non un campo che Kustomize possa sostituire: si ricava da
-osservabilita/prometheus.modello.yml mettendo al posto dei segnaposti @CHIAVE@ i valori di MODELLO.
+La configurazione di Prometheus e la sorgente dati di Grafana sono testi unici, non campi che Kustomize possa
+sostituire: si ricavano dai file `*.modello.yml` mettendo al posto dei segnaposti @CHIAVE@ i valori di MODELLO.
 
 I file generati non si versionano (.gitignore). Serve PyYAML:  pip install pyyaml
 Per aggiungere un valore: una riga in VALORI, con il nome della variabile d'ambiente e il percorso in YAML.
@@ -31,10 +31,13 @@ except ImportError:
 QUI = Path(__file__).resolve().parent
 FILE_YAML = QUI.parent.parent / "config" / "parametri.yaml"
 FILE_ENV = QUI / "base" / "parametri.env"
-FILE_MODELLO = QUI / "osservabilita" / "prometheus.modello.yml"
-FILE_PROMETHEUS = QUI / "osservabilita" / "prometheus.yml"
+# file generato -> il suo modello
+FILE_DA_MODELLO = {
+    QUI / "osservabilita" / "prometheus.yml": QUI / "osservabilita" / "prometheus.modello.yml",
+    QUI / "grafana" / "sorgente.yml": QUI / "grafana" / "sorgente.modello.yml",
+}
 
-# segnaposto in prometheus.modello.yml -> percorso in config/parametri.yaml (D0019)
+# segnaposto nei modelli -> percorso in config/parametri.yaml (D0019)
 MODELLO = {
     "INTERVALLO_RACCOLTA_S": ("osservabilita", "intervallo_raccolta_s"),
 }
@@ -75,12 +78,15 @@ def contenuto() -> dict[Path, str]:
     """I file generati, ognuno con il testo che deve avere."""
     parametri = yaml.safe_load(FILE_YAML.read_text(encoding="utf-8"))
     env = "\n".join(f"{nome}={valore(parametri, percorso)}" for nome, percorso in VALORI.items()) + "\n"
-    prometheus = FILE_MODELLO.read_text(encoding="utf-8")
-    for nome, percorso in MODELLO.items():
-        prometheus = prometheus.replace(f"@{nome}@", str(valore(parametri, percorso)))
-    if "@" in "".join(r.split("#")[0] for r in prometheus.splitlines()):
-        sys.exit(f"{FILE_MODELLO.name}: è rimasto un segnaposto senza valore in MODELLO")
-    return {FILE_ENV: env, FILE_PROMETHEUS: prometheus}
+    generati = {FILE_ENV: env}
+    for file, modello in FILE_DA_MODELLO.items():
+        testo = modello.read_text(encoding="utf-8")
+        for nome, percorso in MODELLO.items():
+            testo = testo.replace(f"@{nome}@", str(valore(parametri, percorso)))
+        if "@" in "".join(r.split("#")[0] for r in testo.splitlines()):
+            sys.exit(f"{modello.name}: è rimasto un segnaposto senza valore in MODELLO")
+        generati[file] = testo
+    return generati
 
 
 def main() -> int:
@@ -94,12 +100,13 @@ def main() -> int:
             print(f"{f.relative_to(QUI.parent.parent)} non coincide con config/parametri.yaml: "
                   "rilancia python3 deploy/k8s/parametri.py")
         if not diversi:
-            print("parametri.env e prometheus.yml coincidono con config/parametri.yaml")
+            print("parametri.env, prometheus.yml e sorgente.yml coincidono con config/parametri.yaml")
         return 1 if diversi else 0
     for f, testo in attesi.items():
         f.write_text(testo, encoding="utf-8")
     print(f"scritto {FILE_ENV.relative_to(QUI.parent.parent)}:\n{attesi[FILE_ENV]}", end="")
-    print(f"scritto {FILE_PROMETHEUS.relative_to(QUI.parent.parent)}")
+    for f in FILE_DA_MODELLO:
+        print(f"scritto {f.relative_to(QUI.parent.parent)}")
     return 0
 
 
