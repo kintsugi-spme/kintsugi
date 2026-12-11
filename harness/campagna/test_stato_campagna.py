@@ -66,17 +66,46 @@ def test_un_run_di_controllo_scartato_si_vede(tmp_path):
 def test_i_run_tagliati_non_sono_piu_attesi(tmp_path):
     c = nuova(tmp_path, parametri(ore=0.5))
     c.blocco()
-    via = [n for n in c.stato["coda"] if c.piano[n].configurazione == "F4 V3"]
+    via = sorted(n for n in c.stato["coda"] if c.piano[n].configurazione == "F4 V3")
     c.stato["coda"] = [n for n in c.stato["coda"] if n not in via]
-    assert via and per_configurazione(c.stato)["F4 V3"]["tagliati"] == len(via)
 
+    # spariti dalla coda senza che nessuno l'abbia annotato: restano attesi, e si dice quali sono
     testo, anomalie = stato_campagna.rapporto(c.stato, tmp_path, PER_IL_CONFRONTO)
-    assert anomalie and "`tagliati`" in anomalie[0]  # spariti dalla coda senza che nessuno l'abbia annotato
+    assert via and per_configurazione(c.stato)["F4 V3"]["mancanti"] == len(via)
+    elenco = ", ".join(str(n) for n in via)
+    assert anomalie == [f"run mancanti dalla coda e non annotati in `tagliati` (D0025): n. {elenco}"]
+    assert f"su 10 attesi** (10 nel piano, 0 tagliati)" in testo and f"Mancanti senza nota: {len(via)}." in testo
 
-    c.stato["tagliati"] = {"data": "2026-12-14", "motivo": "tempo", "run": via}
+    c.stato["tagliati"] = [{"n": n, "data": "2026-12-14", "motivo": "tempo"} for n in via]
     testo, anomalie = stato_campagna.rapporto(c.stato, tmp_path, PER_IL_CONFRONTO)
     assert anomalie == []
-    assert f"su {10 - len(via)} attesi** (10 nel piano, {len(via)} tagliati)" in testo and "tempo" in testo
+    assert per_configurazione(c.stato)["F4 V3"]["tagliati"] == len(via)
+    assert f"su {10 - len(via)} attesi** (10 nel piano, {len(via)} tagliati)" in testo
+    assert "| 2026-12-14 | tempo |" in testo
+
+
+def test_tagliati_deve_corrispondere_ai_run_tolti_dalla_coda(tmp_path):
+    c = nuova(tmp_path, parametri(ore=0.5))
+    c.blocco()
+    tolto, rimasto = c.stato["coda"][:2]
+    valido = min(stato_campagna.validi(c.stato))
+    c.stato["coda"].remove(tolto)
+    c.stato["tagliati"] = [{"n": n, "data": "2026-12-14", "motivo": "tempo"} for n in (rimasto, valido)]
+
+    _, anomalie = stato_campagna.rapporto(c.stato, tmp_path, PER_IL_CONFRONTO)
+    assert anomalie == [
+        f"run mancanti dalla coda e non annotati in `tagliati` (D0025): n. {tolto}",
+        "run annotati in `tagliati` ma non tolti (ancora in coda, già validi o fuori dal piano): "
+        f"n. {min(rimasto, valido)}, {max(rimasto, valido)}",
+    ]
+
+
+@pytest.mark.parametrize("campo", [{"data": "2026-12-14", "motivo": "tempo"}, [{"n": 1}], ["1"]])
+def test_tagliati_fuori_formato_si_segnala(tmp_path, campo):
+    c = nuova(tmp_path, parametri(ore=0.5))
+    c.stato["tagliati"] = campo
+    _, anomalie = stato_campagna.rapporto(c.stato, tmp_path, PER_IL_CONFRONTO)
+    assert anomalie == ["`tagliati` in campagna.json non ha il formato di D0025: una lista di {n, data, motivo}"]
 
 
 def tre_blocchi(tmp_path):

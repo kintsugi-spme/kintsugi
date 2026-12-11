@@ -10,13 +10,13 @@ si usa da `main` anche se i blocchi partono dal commit della campagna. Il piano 
 Stampa in Markdown, da copiare nel diario:
 
   1. per ogni configurazione i run validi su quelli attesi. Un run rifatto conta una volta sola, perché lo identifica il
-     suo numero `n`; un run tagliato (D0025: tolto dalla coda senza essere valido) non è più atteso;
+     suo numero `n`; un run tagliato (D0025: tolto dalla coda e annotato in `tagliati`) non è più atteso;
   2. i tentativi scartati, con il motivo; «conta» dice se vale per il limite di `campagna.tentativi_massimi`;
   3. i run di controllo validi, ognuno confrontato con il primo (analysis/ripetibilita.py, D0026).
 
-Codici di uscita: 0 niente da guardare; 1 un run di controllo è fuori tolleranza o non si può confrontare, oppure manca
-un run dalla coda senza che `campagna.json` abbia `tagliati`; 2 `campagna.json` non si legge. I run ancora da fare non
-sono un'anomalia.
+Codici di uscita: 0 niente da guardare; 1 un run di controllo è fuori tolleranza o non si può confrontare, oppure
+`tagliati` non corrisponde ai run che mancano dalla coda o non ha il formato di D0025 (una lista di {n, data, motivo});
+2 `campagna.json` non si legge. I run ancora da fare non sono un'anomalia.
 """
 
 import argparse
@@ -35,16 +35,33 @@ def validi(stato: dict) -> set[int]:
     return {e["n"] for e in stato["eseguiti"] if e["valido"] and e["n"]}
 
 
+def mancanti(stato: dict) -> set[int]:
+    """I run del piano senza un tentativo valido e fuori dalla coda: li ha tolti qualcuno a mano."""
+    return {r["n"] for r in stato["piano"]} - validi(stato) - set(stato["coda"])
+
+
+def annotati(stato: dict) -> tuple[list[dict], bool]:
+    """Le voci di `tagliati` nel formato di D0025, {n, data, motivo}, e se tutto il campo ha quel formato."""
+    campo = stato.get("tagliati", [])
+    if not isinstance(campo, list):
+        return [], False
+    voci = [v for v in campo if isinstance(v, dict) and type(v.get("n")) is int and v.get("data") and v.get("motivo")]
+    return voci, len(voci) == len(campo)
+
+
 def conta(stato: dict) -> list[dict]:
-    """Una riga per configurazione, nell'ordine del piano: run del piano, validi, in coda, tagliati."""
+    """Una riga per configurazione, nell'ordine del piano: run del piano, validi, in coda, tagliati, mancanti
+    (tolti dalla coda senza una voce in `tagliati`: restano attesi)."""
     fatti, coda = validi(stato), set(stato["coda"])
+    scritti = {v["n"] for v in annotati(stato)[0]}
     righe: dict[str, dict] = {}
     for r in stato["piano"]:
         riga = righe.setdefault(r["configurazione"], {"configurazione": r["configurazione"], "piano": 0, "validi": 0,
-                                                      "in_coda": 0, "tagliati": 0})
+                                                      "in_coda": 0, "tagliati": 0, "mancanti": 0})
         riga["piano"] += 1
         # un run appena riuscito resta in coda per un istante: conta come valido
-        riga["validi" if r["n"] in fatti else "in_coda" if r["n"] in coda else "tagliati"] += 1
+        riga["validi" if r["n"] in fatti else "in_coda" if r["n"] in coda
+             else "tagliati" if r["n"] in scritti else "mancanti"] += 1
     return list(righe.values())
 
 
@@ -85,6 +102,14 @@ def controlli(stato: dict, cartella: Path, parametri: dict) -> tuple[list[dict],
     return fatti, confronti
 
 
+def numeri(insieme: set[int]) -> str:
+    return ", ".join(str(n) for n in sorted(insieme))
+
+
+def nome_del_run(r: dict) -> str:
+    return f"{r['configurazione']}, rip. {r['ripetizione']}"
+
+
 def cella(valore) -> str:
     """Un testo libero dentro una cella di una tabella Markdown."""
     return " ".join(str(valore or "—").split()).replace("|", "\\|")
@@ -104,7 +129,7 @@ def rapporto(stato: dict, cartella: Path, parametri: dict) -> tuple[str, list[st
     """Il testo da stampare e le anomalie da guardare."""
     anomalie = []
     righe = conta(stato)
-    totale = {k: sum(r[k] for r in righe) for k in ("piano", "validi", "in_coda", "tagliati")}
+    totale = {k: sum(r[k] for r in righe) for k in ("piano", "validi", "in_coda", "tagliati", "mancanti")}
     commit = (stato.get("commit") or {}).get("hash") or "sconosciuto"
     blocchi = stato["blocchi"]
     testo = ["## Stato della campagna", "",
@@ -112,14 +137,25 @@ def rapporto(stato: dict, cartella: Path, parametri: dict) -> tuple[str, list[st
     if blocchi:
         testo.append(f"Ultimo blocco ({blocchi[-1]['blocco']}): {blocchi[-1]['motivo'] or 'in corso, o interrotto'}.")
     testo += ["", f"**Validi: {totale['validi']} su {totale['piano'] - totale['tagliati']} attesi** "
-                  f"({totale['piano']} nel piano, {totale['tagliati']} tagliati); in coda: {totale['in_coda']}.", "",
+                  f"({totale['piano']} nel piano, {totale['tagliati']} tagliati); in coda: {totale['in_coda']}."
+                  + (f" Mancanti senza nota: {totale['mancanti']}." if totale["mancanti"] else ""), "",
               "| Configurazione | Validi su attesi | Tagliati |", "|---|---|---|"]
     testo += [f"| {r['configurazione']} | {r['validi']} su {r['piano'] - r['tagliati']} | {r['tagliati']} |"
               for r in righe]
-    if "tagliati" in stato:
-        testo += ["", f"`tagliati` in campagna.json: `{json.dumps(stato['tagliati'], ensure_ascii=False)}`"]
-    elif totale["tagliati"]:
-        anomalie.append(f"{totale['tagliati']} run non validi mancano dalla coda, e campagna.json non ha `tagliati` (D0025)")
+    voci, in_formato = annotati(stato)
+    tolti, scritti = mancanti(stato), {v["n"] for v in voci}
+    if not in_formato:
+        anomalie.append("`tagliati` in campagna.json non ha il formato di D0025: una lista di {n, data, motivo}")
+    if tolti - scritti:
+        anomalie.append(f"run mancanti dalla coda e non annotati in `tagliati` (D0025): n. {numeri(tolti - scritti)}")
+    if scritti - tolti:
+        anomalie.append("run annotati in `tagliati` ma non tolti (ancora in coda, già validi o fuori dal piano): "
+                        f"n. {numeri(scritti - tolti)}")
+    piano = {r["n"]: r for r in stato["piano"]}
+    if voci:
+        testo += ["", f"### Run annotati in `tagliati`: {len(voci)}", "", "| Run | Data | Motivo |", "|---|---|---|"]
+        testo += [f"| {nome_del_run(piano[v['n']]) if v['n'] in piano else v['n']} | {cella(v['data'])} | "
+                  f"{cella(v['motivo'])} |" for v in voci]
 
     persi = scartati(stato)
     testo += ["", f"### Tentativi scartati: {len(persi)}"]
@@ -127,7 +163,7 @@ def rapporto(stato: dict, cartella: Path, parametri: dict) -> tuple[str, list[st
         testo += ["", "| Run | Tentativo | Blocco | Cartella | Stato | Motivo | Conta | Poi valido |",
                   "|---|---|---|---|---|---|---|---|"]
         for s in persi:
-            nome = f"{s['configurazione']}, rip. {s['ripetizione']}" if s["n"] else "controllo"
+            nome = nome_del_run(s) if s["n"] else "controllo"
             testo.append(f"| {nome} | {cella(s['tentativo'])} | {s['blocco']} | {cella(s['run_id'])} | "
                          f"{cella(s['stato'])} | {cella(s['motivo'])} | {si_no(s['conta'])} | {si_no(s['poi_valido'])} |")
 
