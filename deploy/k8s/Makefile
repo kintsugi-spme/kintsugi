@@ -183,7 +183,7 @@ giu:
 verifica:
 	PYTHON=$(PYTHON) ./verifica-m3.sh
 
-# Verifica dei criteri di F4 (harness/campagna/verifica_m4.py, issue #133): circa un'ora, solo sul MacBook M5 (D0013).
+# Verifica dei criteri di F4 (harness/campagna/verifica_m4.py, issue #133): circa 70 minuti, solo sul MacBook M5 (D0013).
 # I file vanno in data/verifica-m4-<ora>/, con il riassunto per il diario in verifica-m4.md. Serve PyYAML.
 #   make verifica-m4                     tutti i criteri
 #   make verifica-m4 CRITERI=1,3         solo alcuni

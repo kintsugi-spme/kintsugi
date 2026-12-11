@@ -1,5 +1,5 @@
 """Verifica dei criteri di M4 (issue #133): i cinque criteri della fase F4, rifatti insieme con lo stesso stato del
-repository. Da deploy/k8s:  make verifica-m4   (circa un'ora; solo sul MacBook M5, D0013)
+repository. Da deploy/k8s:  make verifica-m4   (circa 70 minuti; solo sul MacBook M5, D0013)
 
     python harness/campagna/verifica_m4.py                  tutti i criteri
     python harness/campagna/verifica_m4.py --criteri 1,3    solo alcuni (1, 2 e 3 condividono la sequenza)
@@ -14,8 +14,12 @@ riassunto da copiare nel diario: per ogni criterio, che cosa si è fatto e il ri
        dell'API).
     3  F1 su V2 (#122): il fermo dell'accettazione dei tre run F1 della sequenza contro la previsione (1-2 s, tabella
        del capitolo «Previsioni»). Fuori dalla previsione il criterio non fallisce ma va spiegato nel diario.
-    4  Failover di V4 (#129) e scalatura di V5 (#130): in attesa finché run.py non sa fare V4 e V5; il controllo si
-       aggiunge qui con quelle issue.
+    4  Failover di V4 (#129) e scalatura di V5 (#130): due run F4 per ogni modalità di V4 (V4a e V4s, accese una volta
+       sola: il reset del secondo run viene dopo il failover del primo) e un run W2 su V5. Ogni run vale; in V4 un
+       evento `FailoverTarget` dopo il guasto (l'operatore promuove lo standby), il reset senza problemi e il fermo
+       calcolato; in V5 i worker pronti (Prometheus) partono dal minimo, salgono sopra e a fine run sono tornati al
+       minimo, con i worker-secondi calcolati. Gli ordini persi e il fermo si riportano, non si giudicano: le
+       previsioni non si toccano. Che nessun pod finisca la memoria (`OOMKilled`) lo dice la validità del run.
     5  Capacità con 1, 3 e 10 worker (#128, D0023): svuotamento.py con V3 ricreata ogni volta; la misura vale e sta entro
        la tolleranza della ripetibilità (D0026, ripetibilita.tolleranza_mediane_percentuale) dal valore di
        config/parametri.yaml: è la stessa misura rifatta, e da quei valori dipendono W2 e la soglia di KEDA.
@@ -30,7 +34,7 @@ import json
 import subprocess
 import sys
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 
@@ -41,10 +45,12 @@ from campagna import RADICE, Esecutore, EsecutoreReale, RunDelPiano
 import risultati  # noqa: E402  (analysis/, nel percorso grazie a harness/run/run.py)
 from sequenza import ripetibilita  # noqa: E402
 
-OK, FALLITO, DA_SPIEGARE, IN_ATTESA = "ok", "FALLITO", "da spiegare", "in attesa"
+OK, FALLITO, DA_SPIEGARE = "ok", "FALLITO", "da spiegare"
 PREVISIONE_F1_V2_S = (1.0, 2.0)  # capitolo «Previsioni», tabella dei guasti, F1 su V2: fermo 1-2 s (congelato dal tag m1)
 RUN_F1 = (2, 4, 5)  # i run F1 della sequenza
-CONFIGURAZIONI_V4_V5 = ("F4 V4a", "F4 V4s", "W2 V5")
+RUN_V4_V5 = (("F4 V4a", 2), ("F4 V4s", 2), ("W2 V5", 1))  # configurazione e quanti run (#129: due per modalità di V4)
+FAILOVER = "FailoverTarget"  # evento di CloudNativePG, «Failing over from db-1 to db-2»
+MARGINE_EVENTI_S = 1.0  # gli eventi di Kubernetes hanno il secondo intero: uno del secondo del guasto vale come dopo
 WORKER = ((1, "mu1_ordini_s"), (3, "capacita_3_worker_ordini_s"), (10, "capacita_10_worker_ordini_s"))
 TITOLI = {1: "Ripetibilità, anche con un guasto in mezzo (#131)", 2: "Ritmo entro la tolleranza durante un guasto (#118)",
           3: "F1 su V2: fermo e previsione (#122)", 4: "Failover di V4 e scalatura di V5 (#129, #130)",
@@ -66,6 +72,9 @@ class Banco(Esecutore):
     def confronta(self, run_a: str, run_b: str) -> dict: ...  # analysis/ripetibilita.confronta
     def svuota(self, lavoratori: int) -> str | None: ...  # svuotamento.py: il nome della cartella della misura
     def capacita(self, cartella: str) -> dict | None: ...  # il suo capacita_worker.json
+    def eventi(self, run_id: str) -> list[dict]: ...  # le righe di events.csv (ts, motivo, oggetto, messaggio)
+    # (istante, copie pronte del Deployment worker); risultati.ErroreDati se la serie non è una sola
+    def worker_pronti(self, run_id: str) -> list[tuple[float, float]]: ...
 
 
 def run_singolo(configurazione: str) -> RunDelPiano:
@@ -136,13 +145,81 @@ def criterio_3(fatti: dict[int, str] | None, banco: Banco) -> Giudizio:
     return Giudizio(3, stato, righe)
 
 
-def criterio_4(parametri: dict) -> Giudizio:
-    righe = []
-    for configurazione in CONFIGURAZIONI_V4_V5:
-        motivo = campagna.perche_non_si_lancia(run_singolo(configurazione), parametri)
-        righe.append(f"{configurazione}: " + (f"non ancora lanciabile ({motivo})" if motivo else "run.py lo sa fare"))
-    righe.append("il controllo del failover e della scalatura si aggiunge qui con le #129 e #130")
-    return Giudizio(4, IN_ATTESA, righe)
+def failover_di_v4(banco: Banco, run_id: str, riga: dict) -> tuple[list[str], list[str]]:
+    """(cosa si è visto, cosa non va) in un run F4 di V4: l'operatore ha promosso lo standby dopo il guasto, il reset
+    prima del run non ha avuto problemi (la sua verifica della topologia: primario su `dati`, standby su `calcolo`,
+    replica attiva) e il fermo si calcola."""
+    visto, guai = [], []
+    meta = banco.meta(run_id) or {}
+    try:
+        guasto = risultati.fermo.istante(meta.get("guasto_ts"), "meta.json, guasto_ts")
+        promozioni = [e["messaggio"] for e in banco.eventi(run_id) if e["motivo"] == FAILOVER
+                      and risultati.fermo.istante(e["ts"], "events.csv, ts") >= guasto - MARGINE_EVENTI_S]
+    except risultati.ErroreDati as errore:
+        promozioni = []
+        guai.append(f"il failover non si controlla ({errore})")
+    else:
+        if promozioni:
+            visto.append(promozioni[0])
+        else:
+            guai.append(f"nessun evento {FAILOVER} dopo il guasto: l'operatore non ha promosso lo standby")
+    reset = meta.get("reset") or {}
+    if reset.get("problemi"):
+        guai.append(f"il reset ha avuto problemi: {'; '.join(map(str, reset['problemi']))}")
+    elif reset:
+        visto.append(f"reset prima del run senza problemi in {reset.get('durata_s')} s")
+    else:
+        guai.append("meta.json non ha il reset")
+    if riga.get("fermo_accettazione_s") is None:
+        guai.append(f"il fermo non si calcola ({riga.get('problemi') or 'nessun ripristino'})")
+    else:
+        visto.append(f"fermo dell'accettazione {riga['fermo_accettazione_s']} s, {riga.get('ordini_persi')} ordini persi")
+    return visto, guai
+
+
+def scalatura_di_v5(banco: Banco, run_id: str, riga: dict, parametri: dict) -> tuple[list[str], list[str]]:
+    """(cosa si è visto, cosa non va) in un run W2 di V5: i worker pronti partono dal minimo, salgono sopra e a fine
+    run sono tornati al minimo; i worker-secondi si calcolano."""
+    minimo = int(parametri["versioni"]["worker_v5_min"])
+    try:
+        serie, perche = [valore for _, valore in banco.worker_pronti(run_id)], "prometheus.csv non ha la serie dei worker pronti"
+    except risultati.ErroreDati as errore:
+        serie, perche = [], str(errore)
+    visto, guai = [], []
+    if not serie:
+        guai.append(perche)
+    else:
+        visto.append(f"worker pronti: {serie[0]:g} all'inizio, al massimo {max(serie):g}, {serie[-1]:g} alla fine (minimo {minimo})")
+        if serie[0] != minimo:
+            guai.append(f"il run parte da {serie[0]:g} worker e non dal minimo ({minimo})")
+        if max(serie) <= minimo:
+            guai.append("i worker non sono mai saliti sopra il minimo")
+        if serie[-1] != minimo:
+            guai.append(f"a fine run restano {serie[-1]:g} worker: non sono tornati al minimo")
+    if riga.get("worker_secondi_w2") is None:
+        guai.append(f"i worker-secondi non si calcolano ({riga.get('problemi') or 'nessun dato'})")
+    else:
+        visto.append(f"{riga['worker_secondi_w2']} worker-secondi")
+    return visto, guai
+
+
+def criterio_4(lanciati: list[tuple[str, int, str | None]], banco: Banco, parametri: dict) -> Giudizio:
+    """`lanciati`: per ogni run, la configurazione, il suo numero e la cartella (None se run.py non l'ha creata)."""
+    righe, stato = [], OK
+    for configurazione, n, run_id in lanciati:
+        if run_id is None:
+            righe.append(f"{configurazione}, run {n}: run.py non ha creato la cartella del run")
+            stato = FALLITO
+            continue
+        riga = banco.riga(run_id)
+        visto, guai = (scalatura_di_v5(banco, run_id, riga, parametri) if configurazione.startswith("W2")
+                       else failover_di_v4(banco, run_id, riga))
+        if not riga.get("valido"):
+            guai.insert(0, f"il run non vale ({riga.get('motivo') or 'vedi meta.json'}): va rifatto")
+        righe.append(f"{run_id}: " + "; ".join(visto) + (f"  NON VA: {'; '.join(guai)}" if guai else ""))
+        if guai:
+            stato = FALLITO
+    return Giudizio(4, stato, righe)
 
 
 def criterio_5(misure: dict[int, str | None], banco: Banco, parametri: dict) -> Giudizio:
@@ -174,6 +251,7 @@ def verifica(banco: Banco, parametri: dict, criteri: set[int], stampa: Callable[
     """Lancia quello che serve ai criteri chiesti e li giudica, in ordine."""
     fatti = f4_v1 = None
     misure: dict[int, str | None] = {}
+    lanciati: list[tuple[str, int, str | None]] = []
     if criteri & {1, 2, 3}:
         stampa("verifica M4: la sequenza di ripetibilità su V2 (criteri 1, 2 e 3)")
         fatti = sequenza.lancia(banco, parametri, stampa)
@@ -185,19 +263,29 @@ def verifica(banco: Banco, parametri: dict, criteri: set[int], stampa: Callable[
             raise campagna.ErroreCampagna(f"F4 su V1 non si può lanciare: {motivo}")
         banco.accendi(r.versione)
         f4_v1 = banco.esegui(r).run_id
+    if 4 in criteri:
+        stampa("verifica M4: failover di V4 e scalatura di V5 (criterio 4)")
+        for configurazione, quanti in RUN_V4_V5:
+            r = run_singolo(configurazione)
+            motivo = campagna.perche_non_si_lancia(r, parametri)
+            if motivo:
+                raise campagna.ErroreCampagna(f"{configurazione} non si può lanciare: {motivo}")
+            banco.accendi(r.versione)  # una volta: il reset del secondo run di V4 viene dopo il failover del primo
+            for n in range(1, quanti + 1):
+                lanciati.append((configurazione, n, banco.esegui(replace(r, ripetizione=n)).run_id))
     if 5 in criteri:
         for lavoratori, _ in WORKER:
             stampa(f"verifica M4: capacità con {lavoratori} worker (criterio 5)")
             banco.accendi("V3")  # svuotamento.py vuole V3 appena creata
             misure[lavoratori] = banco.svuota(lavoratori)
     giudizi = {1: lambda: criterio_1(fatti, banco), 2: lambda: criterio_2(fatti, f4_v1, banco),
-               3: lambda: criterio_3(fatti, banco), 4: lambda: criterio_4(parametri),
+               3: lambda: criterio_3(fatti, banco), 4: lambda: criterio_4(lanciati, banco, parametri),
                5: lambda: criterio_5(misure, banco, parametri)}
     return [giudizi[c]() for c in sorted(criteri)]
 
 
 def esito_complessivo(giudizi: list[Giudizio]) -> tuple[int, str]:
-    if any(g.stato in (FALLITO, IN_ATTESA) for g in giudizi):
+    if any(g.stato == FALLITO for g in giudizi):
         return 1, "criteri di M4 NON soddisfatti: la campagna (fase F5) non parte"
     da_spiegare = sum(g.stato == DA_SPIEGARE for g in giudizi)
     if da_spiegare:
@@ -225,7 +313,11 @@ class BancoReale(EsecutoreReale, Banco):
             return None
 
     def riga(self, run_id: str) -> dict:
-        return risultati.riga_del_run(self.cartella_dati / run_id, self.meta(run_id) or {}, self.parametri)
+        meta = self.meta(run_id)
+        if not meta:  # run.py ha creato la cartella ma si è fermato prima di scrivere meta.json, o il file è a metà
+            perche = "meta.json manca o non si legge"
+            return {"valido": 0, "motivo": perche, "problemi": perche}
+        return risultati.riga_del_run(self.cartella_dati / run_id, meta, self.parametri)
 
     def confronta(self, run_a: str, run_b: str) -> dict:
         return ripetibilita.confronta(self.cartella_dati / run_a, self.cartella_dati / run_b, self.parametri)
@@ -243,6 +335,15 @@ class BancoReale(EsecutoreReale, Banco):
             return json.loads((self.cartella_dati / cartella / "capacita_worker.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return None
+
+    def eventi(self, run_id: str) -> list[dict]:
+        try:
+            return risultati.leggi_colonne(self.cartella_dati / run_id / "events.csv", ["ts", "motivo", "oggetto", "messaggio"])
+        except risultati.ErroreDati:
+            return []
+
+    def worker_pronti(self, run_id: str) -> list[tuple[float, float]]:
+        return risultati.worker_pronti(self.cartella_dati / run_id)
 
 
 def leggi_criteri(testo: str) -> set[int]:
