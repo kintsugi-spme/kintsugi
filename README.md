@@ -230,6 +230,7 @@ make verifica-m4   # i cinque criteri di F4, prima della campagna; file e riassu
 make reset VERSIONE=v2   # riporta la versione accesa allo stato iniziale e lo verifica (V1-V5): code e tabelle vuote, pod ricreati
 make run VERSIONE=V2 GUASTO=F1 CARICO=W1 RITMO=20   # un run completo (V1-V5): reset, JMeter, guasto, esportazione e analisi in data/locale/
 make run VERSIONE=V3 WORKER=10 CARICO=W2 MU1=17.7    # V3 con 1 o 10 worker fissi (i riferimenti di V5): li accende il reset
+make stato-campagna   # a che punto è la campagna: run validi per configurazione, scarti e run di controllo (tra un blocco e l'altro)
 make giu        # cancella il cluster
 ```
 
