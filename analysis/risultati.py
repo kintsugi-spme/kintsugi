@@ -25,6 +25,13 @@ scalate e gli svuotamenti delle misure di capacità no) e per ognuna scrive:
                                                       sommati nel tempo, dall'inizio del picco (carico.json: quello
                                                       davvero mandato) per `carichi.w2_finestra_costo_min` minuti
                                                       (prometheus.csv)
+    coda_massima                                      solo V3 e V5 (le versioni con RabbitMQ): il massimo degli ordini
+                                                      in attesa nella coda `ordini` (messages_ready in prometheus.csv,
+                                                      come analysis/capacita.py) in tutto il file, cioè durante il run
+    fuori_dal_service_dopo_s                          solo F7: secondi dal guasto a quando la copia bloccata è uscita
+                                                      dal Service (guasto.json, scritto da harness/faults/arresto.py)
+    promozione_vista_dopo_s                           solo F4 su V4a e V4s: secondi dal guasto a quando kubectl ha visto
+                                                      lo standby promosso (guasto.json)
 
 Un valore che non si può calcolare (file mancante, dati che non tornano) resta vuoto e il perché va in `problemi`.
 Esce con codice 1 se un run valido ha un problema: va guardato prima di usare i numeri.
@@ -45,8 +52,11 @@ from categorie import (COMPLETATO_DOPO_TIMEOUT, FALLITO, IN_DEAD_LETTER, PERSO, 
 COLONNE = ["run_id", "versione", "variante", "guasto", "carico", "ripetizione", "stato", "valido", "motivo",
            "fermo_accettazione_s", "ripristinato_accettazione", "fermo_completamento_s", "ripristinato_completamento",
            "ordini_inviati", "ordini_falliti", "ordini_persi", "ordini_in_dead_letter", "ordini_dopo_timeout", "duplicati",
-           "mediana_end_to_end_s", "mediana_latenza_client_s", "worker_secondi_w2", "problemi"]
+           "mediana_end_to_end_s", "mediana_latenza_client_s", "worker_secondi_w2", "coda_massima", "fuori_dal_service_dopo_s",
+           "promozione_vista_dopo_s", "problemi"]
 WORKER_PRONTI = "kube_deployment_status_replicas_ready"
+CON_CODA = {"V3", "V5"}  # le versioni con RabbitMQ: nelle altre la coda degli ordini non c'è
+V4 = {"V4a", "V4s"}
 
 
 def e_un_run(meta: dict) -> bool:
@@ -154,6 +164,26 @@ def worker_secondi(cartella: Path, t0: float, carichi: dict, passo_s: float) -> 
     return round(integrale(pronti, da, da + 60 * float(carichi["w2_finestra_costo_min"]), passo_s), 1)
 
 
+def coda_massima(cartella: Path) -> dict:
+    """Il massimo degli ordini in attesa nella coda `ordini`, su tutti i campioni di `prometheus.csv`."""
+    valori = [v for (metrica, testo), punti in capacita.leggi_prometheus(cartella).items()
+              if metrica.endswith("messages_ready") and capacita.etichette(testo).get("queue") == capacita.CODA_DEGLI_ORDINI
+              for _, v in punti]
+    if not valori:
+        raise ErroreDati(f"prometheus.csv manca o non ha messages_ready della coda {capacita.CODA_DEGLI_ORDINI}")
+    massimo = max(valori)
+    return {"coda_massima": int(massimo) if massimo.is_integer() else massimo}
+
+
+def dal_guasto(cartella: Path, chiave: str) -> dict:
+    """Un numero di `guasto.json` (secondi dal guasto) così com'è; se manca, il guasto non è arrivato fin lì."""
+    guasto = json.loads((cartella / "guasto.json").read_text(encoding="utf-8"))
+    valore = guasto.get(chiave)
+    if isinstance(valore, bool) or not isinstance(valore, (int, float)):
+        raise ErroreDati(f"guasto.json non ha {chiave}" + (f" ({guasto['errore']})" if guasto.get("errore") else ""))
+    return {chiave: valore}
+
+
 def riga_del_run(cartella: Path, meta: dict, parametri: dict) -> dict:
     criteri = meta.get("criteri_di_validita")
     valido = meta.get("stato") == "completato" and isinstance(criteri, dict) and criteri.get("valido") is True
@@ -178,7 +208,13 @@ def riga_del_run(cartella: Path, meta: dict, parametri: dict) -> dict:
         secondi, soglia = int(run["ripristino_secondi_consecutivi"]), float(tempi["soglia_secondo_disponibile_percentuale"])
         prova("fermo dell'accettazione", lambda: fermo_accettazione(cartella, secondi, soglia))
         prova("fermo del completamento", lambda: fermo_completamento(cartella, secondi, soglia, float(tempi["limite_completamento_s"])))
+    if meta.get("guasto") == "F7":
+        prova("uscita dal Service", lambda: dal_guasto(cartella, "fuori_dal_service_dopo_s"))
+    if meta.get("guasto") == "F4" and meta["versione"] in V4:
+        prova("promozione", lambda: dal_guasto(cartella, "promozione_vista_dopo_s"))
     prova("categorie", lambda: conteggi(cartella))
+    if meta["versione"] in CON_CODA:
+        prova("coda massima", lambda: coda_massima(cartella))
     if t0 is None:
         problemi.append("mediane: meta.json non ha carico_t0")
     else:
