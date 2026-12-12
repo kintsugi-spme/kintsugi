@@ -32,10 +32,11 @@ def scrivi_csv(percorso, intestazione, righe):
 
 def run_finto(cartella, *, guasto=None, durata_s=300, ritmo=10, fermo_s=(), stato="completato", criteri=CRITERI_BUONI,
               carico="W1", latenza_s=0.05, end_to_end_s=0.02, persi=0, dead_letter=0, duplicati=0, sfasamento_s=0.0,
-              worker=None, senza=(), variante=None):
+              worker=None, senza=(), variante=None, versione="V2", coda=None, nel_guasto=None):
     """Un run di `durata_s` secondi a `ritmo` ordini/s. Nell'intervallo `fermo_s` (da, a) le richieste falliscono (503)
     e gli ordini non si salvano. `persi`/`dead_letter`: tanti ordini accettati (fuori dal fermo) mancano dal database.
-    `worker`: [(secondi, worker pronti)] per prometheus.csv. `senza`: i file da non scrivere."""
+    `worker`: [(secondi, worker pronti)] e `coda`: [(secondi, ordini in attesa)] per prometheus.csv. `nel_guasto`: chiavi
+    in più di guasto.json. `senza`: i file da non scrivere."""
     cartella.mkdir(parents=True)
     client, db = [], []
     mancanti = []
@@ -61,12 +62,18 @@ def run_finto(cartella, *, guasto=None, durata_s=300, ritmo=10, fermo_s=(), stat
             scrivi_csv(cartella / nome, intestazione, righe)
     if guasto and "guasto.json" not in senza:
         (cartella / "guasto.json").write_text(json.dumps({"ts_guasto": iso(fermo_s[0]), "ts_nodo": iso(fermo_s[0] + sfasamento_s),
-                                                          "incertezza_s": 0.004}))
+                                                          "incertezza_s": 0.004, **(nel_guasto or {})}))
+    prometheus = []
     if worker is not None:
-        scrivi_csv(cartella / "prometheus.csv", ["ts", "metrica", "etichette", "valore"],
-                   [[iso(t), risultati.WORKER_PRONTI, "deployment=worker;namespace=default", v] for t, v in worker]
-                   + [[iso(t), risultati.WORKER_PRONTI, "deployment=api;namespace=default", 3] for t, _ in worker])
-    meta = {"run_id": cartella.name, "versione": "V2", "carico": {"nome": carico, "ritmo": ritmo, "mu1": None},
+        prometheus += [[iso(t), risultati.WORKER_PRONTI, "deployment=worker;namespace=default", v] for t, v in worker]
+        prometheus += [[iso(t), risultati.WORKER_PRONTI, "deployment=api;namespace=default", 3] for t, _ in worker]
+    if coda is not None:  # la coda dei falliti accanto, più lunga: non deve contare
+        prometheus += [[iso(t), "rabbitmq_detailed_queue_messages_ready", "queue=ordini;vhost=/", v] for t, v in coda]
+        prometheus += [[iso(t), "rabbitmq_detailed_queue_messages_ready", "queue=ordini.falliti;vhost=/", 10 * v + 1]
+                       for t, v in coda]
+    if prometheus:
+        scrivi_csv(cartella / "prometheus.csv", ["ts", "metrica", "etichette", "valore"], prometheus)
+    meta = {"run_id": cartella.name, "versione": versione, "carico": {"nome": carico, "ritmo": ritmo, "mu1": None},
             "guasto": guasto, "ripetizione": 1, "stato": stato, "carico_t0": iso(0), "criteri_di_validita": criteri}
     if variante is not None:
         meta["variante"] = variante
@@ -90,6 +97,7 @@ def test_un_run_con_guasto_ha_fermo_categorie_e_mediane(tmp_path):
     assert (r["ordini_persi"], r["ordini_in_dead_letter"], r["duplicati"], r["ordini_dopo_timeout"]) == (2, 1, 3, 0)
     assert r["mediana_end_to_end_s"] == pytest.approx(0.02) and r["mediana_latenza_client_s"] == pytest.approx(0.05)
     assert r["worker_secondi_w2"] is None
+    assert (r["coda_massima"], r["fuori_dal_service_dopo_s"], r["promozione_vista_dopo_s"]) == (None, None, None)
 
 
 def test_la_variante_distingue_v3_con_1_3_e_10_worker(tmp_path):
@@ -199,6 +207,35 @@ def test_w2_con_prometheus_che_non_copre_la_finestra_non_inventa(tmp_path):
     worker = [(t, 2) for t in range(0, 400, 5)]  # finisce al secondo 400, la finestra va a 720
     r = una_riga(tmp_path, carico="W2", durata_s=840, worker=worker)
     assert r["worker_secondi_w2"] is None and "non copre" in r["problemi"]
+
+
+def test_la_coda_massima_e_il_massimo_della_coda_degli_ordini(tmp_path):
+    coda = [(t, min(t, 600 - t) * 3) for t in range(0, 601, 5)]  # sale fino a 900 al secondo 300, poi scende
+    r = una_riga(tmp_path, versione="V5", carico="W2", durata_s=840, coda=coda)
+    assert r["coda_massima"] == 900 and isinstance(r["coda_massima"], int) and "coda" not in r["problemi"]
+
+
+def test_la_coda_massima_c_e_solo_nelle_versioni_con_rabbitmq(tmp_path):
+    assert una_riga(tmp_path / "v2", coda=[(0, 5), (5, 7)])["coda_massima"] is None
+    r = una_riga(tmp_path / "v3", versione="V3")  # senza prometheus.csv
+    assert r["coda_massima"] is None and "coda massima: prometheus.csv manca" in r["problemi"]
+
+
+def test_f7_riporta_quando_la_copia_e_uscita_dal_service(tmp_path):
+    r = una_riga(tmp_path, guasto="F7", fermo_s=(120, 124.3), nel_guasto={"fuori_dal_service_dopo_s": 4.213})
+    assert r["fuori_dal_service_dopo_s"] == 4.213 and r["promozione_vista_dopo_s"] is None and r["problemi"] == ""
+    r = una_riga(tmp_path / "senza", guasto="F7", fermo_s=(120, 124.3))
+    assert r["fuori_dal_service_dopo_s"] is None and "uscita dal Service: guasto.json non ha" in r["problemi"]
+
+
+def test_f4_su_v4_riporta_quando_si_e_vista_la_promozione(tmp_path):
+    r = una_riga(tmp_path / "v4s", versione="V4s", guasto="F4", fermo_s=(120, 124.3),
+                 nel_guasto={"promozione_vista_dopo_s": 17.2})
+    assert r["promozione_vista_dopo_s"] == 17.2 and r["problemi"] == ""
+    r = una_riga(tmp_path / "v4a", versione="V4a", guasto="F4", fermo_s=(120, 124.3),
+                 nel_guasto={"failover": False, "errore": "nessuno standby promosso"})
+    assert r["promozione_vista_dopo_s"] is None and "(nessuno standby promosso)" in r["problemi"]
+    assert una_riga(tmp_path / "v2", guasto="F4", fermo_s=(120, 124.3))["promozione_vista_dopo_s"] is None
 
 
 def test_l_integrale_a_gradini():
