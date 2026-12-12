@@ -12,7 +12,7 @@ Stampa in Markdown, da copiare nel diario:
   1. per ogni configurazione i run validi su quelli attesi. Un run rifatto conta una volta sola, perché lo identifica il
      suo numero `n`; un run tagliato (D0025: tolto dalla coda e annotato in `tagliati`) non è più atteso;
   2. i tentativi scartati, con il motivo; «conta» dice se vale per il limite di `campagna.tentativi_massimi`;
-  3. i run di controllo validi, ognuno confrontato con il primo (analysis/ripetibilita.py, D0026).
+  3. i run di controllo validi, ognuno confrontato con il primo (analysis/ripetibilita.py, D0026) e con il precedente.
 
 Codici di uscita: 0 niente da guardare; 1 un run di controllo è fuori tolleranza o non si può confrontare, oppure
 `tagliati` non corrisponde ai run che mancano dalla coda o non ha il formato di D0025 (una lista di {n, data, motivo},
@@ -98,17 +98,25 @@ def scartati(stato: dict) -> list[dict]:
 
 
 def controlli(stato: dict, cartella: Path, parametri: dict) -> tuple[list[dict], list[dict]]:
-    """I run di controllo validi, e il confronto di ognuno (dal secondo) con il primo."""
+    """I run di controllo validi, e il confronto di ognuno (dal secondo) con il primo, che decide se è in tolleranza, e
+    con il precedente (`precedente`, per grandezza), che dice da dove viene uno scarto."""
     fatti = [e for e in stato["eseguiti"] if e["n"] == 0 and e["valido"]]
     confronti = []
-    for e in fatti[1:]:
-        riga = {"blocco": e["blocco"], "run_id": e["run_id"], "grandezze": [], "entro": False, "errore": ""}
+    for prima, e in zip(fatti, fatti[1:]):
+        riga = {"blocco": e["blocco"], "run_id": e["run_id"], "grandezze": [], "entro": False, "errore": "",
+                "precedente": {}}
         try:
             esito = ripetibilita.confronta(cartella / fatti[0]["run_id"], cartella / e["run_id"], parametri)
         except (ripetibilita.NonConfrontabili, ErroreDati) as errore:
             riga["errore"] = str(errore)
         else:
             riga |= {"grandezze": esito["confronti"], "entro": esito["ripetibili"]}
+        try:
+            esito = ripetibilita.confronta(cartella / prima["run_id"], cartella / e["run_id"], parametri)
+        except (ripetibilita.NonConfrontabili, ErroreDati):
+            pass  # nella tabella resta «—»
+        else:
+            riga["precedente"] = {c["grandezza"]: c for c in esito["confronti"]}
         confronti.append(riga)
     return fatti, confronti
 
@@ -184,19 +192,24 @@ def rapporto(stato: dict, cartella: Path, parametri: dict) -> tuple[str, list[st
     if not confronti:
         testo.append("Il confronto parte dal secondo run di controllo valido.")
     else:
-        testo += [f"Ognuno è confrontato con il primo, `{fatti[0]['run_id']}` (blocco {fatti[0]['blocco']}).", "",
-                  "| Blocco | Run di controllo | Grandezza | Primo | Questo | Differenza | Entro |",
-                  "|---|---|---|---|---|---|---|"]
+        testo += [f"Ognuno è confrontato con il primo, `{fatti[0]['run_id']}` (blocco {fatti[0]['blocco']}): «Entro» "
+                  "guarda quel confronto. «Dal precedente» è lo scarto dal controllo valido prima: se un blocco è lontano "
+                  "dal primo ma vicino al precedente, il dubbio è sul primo.", "",
+                  "| Blocco | Run di controllo | Grandezza | Primo | Questo | Differenza | Entro | Dal precedente |",
+                  "|---|---|---|---|---|---|---|---|"]
         for r in confronti:
             if r["errore"]:
-                testo.append(f"| {r['blocco']} | {r['run_id']} | non confrontabile: {cella(r['errore'])} | — | — | — | no |")
+                testo.append(f"| {r['blocco']} | {r['run_id']} | non confrontabile: {cella(r['errore'])} | — | — | — | no "
+                             "| — |")
                 anomalie.append(f"il run di controllo del blocco {r['blocco']} non si può confrontare")
                 continue
             for c in r["grandezze"]:
                 cifre = 4 if c["grandezza"] in ripetibilita.MEDIANE else 3
+                p = r["precedente"].get(c["grandezza"])
+                dal_precedente = "—" if p is None else differenza(p) + ("" if p["entro"] else " (fuori)")
                 testo.append(f"| {r['blocco']} | {r['run_id']} | {ripetibilita.NOMI[c['grandezza']]} | "
                              f"{ripetibilita.numero(c['a'], cifre)} | {ripetibilita.numero(c['b'], cifre)} | "
-                             f"{differenza(c)} | {si_no(c['entro'])} |")
+                             f"{differenza(c)} | {si_no(c['entro'])} | {dal_precedente} |")
             if not r["entro"]:
                 anomalie.append(f"il run di controllo del blocco {r['blocco']} è fuori tolleranza")
 

@@ -130,6 +130,21 @@ def test_ogni_run_di_controllo_si_confronta_con_il_primo(tmp_path):
     assert "mediana latenza del client (s) | 0,0500 | 0,0700 |" in testo
 
 
+def test_se_e_il_primo_controllo_a_essere_strano_lo_dice_il_confronto_con_il_precedente(tmp_path):
+    c, [primo, secondo, terzo] = tre_blocchi(tmp_path)
+    run_finto(tmp_path / primo, latenza_s=0.070)
+    run_finto(tmp_path / secondo, latenza_s=0.050)
+    run_finto(tmp_path / terzo, latenza_s=0.051)  # 2 % dal precedente, 27 % dal primo
+    _, [al_secondo, al_terzo] = stato_campagna.controlli(c.stato, tmp_path, PER_IL_CONFRONTO)
+    assert not al_secondo["entro"] and not al_terzo["entro"]
+    assert not all(p["entro"] for p in al_secondo["precedente"].values())  # il precedente è il primo
+    assert all(p["entro"] for p in al_terzo["precedente"].values())
+    testo, anomalie = stato_campagna.rapporto(c.stato, tmp_path, PER_IL_CONFRONTO)
+    assert anomalie == [f"il run di controllo del blocco {b} è fuori tolleranza" for b in (2, 3)]
+    latenza = [riga for riga in testo.splitlines() if "mediana latenza del client" in riga]
+    assert latenza[0].endswith("(fuori) |") and latenza[1].endswith("| no | 2,0 % |")
+
+
 def test_un_run_di_controllo_senza_i_dati_non_e_confrontabile(tmp_path):
     c, [primo, _, _] = tre_blocchi(tmp_path)
     run_finto(tmp_path / primo)
