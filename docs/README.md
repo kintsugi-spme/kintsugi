@@ -60,7 +60,7 @@ I numeri che compaiono in più punti, o che cambieranno dopo la fase F4 (misura 
   Campagna di <!-- num:run_totali -->220<!-- /num --> run
   ```
 
-- **Dove non si usano le macro:** previsioni (`chapters/08-previsioni.tex`, `sintesi/05-previsioni.tex`), schede delle decisioni (`chapters/decisioni/`), storico delle revisioni (`frontmatter/scheda-documento.tex`) e diario. Sono congelati dal tag `m1` oppure raccontano cosa era vero in quel momento: non devono cambiare se cambia un parametro.
+- **Dove non si usano le macro:** previsioni (`chapters/08-previsioni.tex`, `sintesi/05-previsioni.tex`), schede delle decisioni (`chapters/decisioni/`), storico delle revisioni (`frontmatter/scheda-documento.tex`) e diario. Sono congelati dal tag `m1` oppure raccontano cosa era vero in quel momento: non devono cambiare se cambia un parametro. `make controlla` (e la CI) fallisce se ne compare una nuova; le schede che le usavano già restano com'erano, e il loro numero sta in `scripts/parametri.py`.
 
 `python3 scripts/parametri.py elenca` mostra chiavi e valori; `python3 scripts/parametri.py controlla --fix` riscrive i numeri marcati che non coincidono.
 

@@ -148,9 +148,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version-file: .python-version
-      - run: pip install pyyaml
+      - run: pip install pyyaml pytest
       - name: I numeri nei Markdown coincidono con config/parametri.yaml
         run: make -C docs controlla
+      - name: Prove dello script dei parametri (docs/scripts)
+        run: pytest -q docs/scripts
 
   manifest:
     name: Manifest Kubernetes

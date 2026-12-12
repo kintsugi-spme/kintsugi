@@ -6,7 +6,8 @@
   python3 scripts/parametri.py controlla [--fix] [file.md ...]
       confronta con il file dei valori i numeri marcati nei file Markdown:
       <!-- num:run_totali -->220<!-- /num -->
-      Senza file controlla tutti i .md del repository tranne il diario (report/diario).
+      Senza file controlla tutti i .md del repository tranne il diario (report/diario), e che non siano comparse macro
+      \\parametro nuove nelle schede delle decisioni, nelle previsioni e nello storico delle revisioni.
       Con --fix riscrive i numeri sbagliati invece di segnalarli.
   python3 scripts/parametri.py elenca
       stampa chiavi e valori
@@ -32,6 +33,21 @@ FILE_TEX = DOCS / "config" / "parametri.tex"
 CARTELLE_SALTATE = {".git", ".venv", "venv", "node_modules"}
 
 MARCATORE = re.compile(r"<!-- num:(\w+) -->(.*?)<!-- /num -->")
+
+# Dove le macro \parametro non si usano (README.md di docs): testi che raccontano cosa era vero in quel momento. Il diario è
+# Markdown, dove una macro non fa niente, e non serve controllarlo.
+SENZA_MACRO = ("chapters/decisioni/*.tex", "chapters/08-previsioni.tex", "sintesi/05-previsioni.tex",
+               "frontmatter/scheda-documento.tex")
+# Le schede che le usavano già quando è arrivato questo controllo, con quante: non se ne aggiungono, il numero può solo scendere.
+MACRO_GIA_PRESENTI = {
+    "chapters/decisioni/D0015-autoscaling.tex": 3,
+    "chapters/decisioni/D0016-iniezione-guasti.tex": 1,
+    "chapters/decisioni/D0021-latenza-f5.tex": 6,
+    "chapters/decisioni/D0022-capacita.tex": 25,
+    "chapters/decisioni/D0023-capacita-worker.tex": 24,
+    "chapters/decisioni/D0024-riavvii-api.tex": 1,
+    "chapters/decisioni/D0027-riscaldamento.tex": 5,
+}
 
 INTESTAZIONE_TEX = r"""% File generato da scripts/parametri.py a partire da config/parametri.yaml.
 % Non modificarlo a mano: make lo rigenera. Nel testo si scrive \parametro{run_totali}.
@@ -132,6 +148,20 @@ def file_markdown():
                 yield Path(cartella) / f
 
 
+def macro_vietate(docs=DOCS):
+    """Una riga di errore per ogni file di SENZA_MACRO con più macro \\parametro di quelle ammesse."""
+    errori = []
+    for schema in SENZA_MACRO:
+        for percorso in sorted(docs.glob(schema)):
+            chiave = percorso.relative_to(docs).as_posix()
+            trovate = percorso.read_text(encoding="utf-8").count("\\parametro{")
+            ammesse = MACRO_GIA_PRESENTI.get(chiave, 0)
+            if trovate > ammesse:
+                errori.append(f"{nome(percorso)}: {trovate} macro \\parametro, ammesse {ammesse}: qui il numero si scrive "
+                              "a mano (docs/README.md)")
+    return errori
+
+
 def controlla(file, correggi):
     v = valori()
     controllati = sbagliati = 0
@@ -167,7 +197,10 @@ def controlla(file, correggi):
         print(f"{controllati} numeri controllati: tutti corretti.")
     else:
         print(f"{sbagliati} numeri da correggere su {controllati} controllati (usa --fix).")
-    return 1 if sbagliati else 0
+    vietate = [] if file else macro_vietate()  # con dei file scelti a mano si controllano solo quelli
+    for riga in vietate:
+        print(riga)
+    return 1 if sbagliati or vietate else 0
 
 
 def main():
