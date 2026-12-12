@@ -100,12 +100,15 @@ def test_tagliati_deve_corrispondere_ai_run_tolti_dalla_coda(tmp_path):
     ]
 
 
-@pytest.mark.parametrize("campo", [{"data": "2026-12-14", "motivo": "tempo"}, [{"n": 1}], ["1"]])
+@pytest.mark.parametrize("campo", [{"data": "2026-12-14", "motivo": "tempo"}, [{"n": 1}], ["1"]]
+                         + [[{"n": 1, "data": data, "motivo": "tempo"}]
+                            for data in ("ieri", 12, "14/12/2026", "20261214", "2026-13-40")])
 def test_tagliati_fuori_formato_si_segnala(tmp_path, campo):
     c = nuova(tmp_path, parametri(ore=0.5))
     c.stato["tagliati"] = campo
     _, anomalie = stato_campagna.rapporto(c.stato, tmp_path, PER_IL_CONFRONTO)
-    assert anomalie == ["`tagliati` in campagna.json non ha il formato di D0025: una lista di {n, data, motivo}"]
+    assert anomalie == ["`tagliati` in campagna.json non ha il formato di D0025: una lista di {n, data, motivo}, "
+                        "con la data AAAA-MM-GG"]
 
 
 def tre_blocchi(tmp_path):

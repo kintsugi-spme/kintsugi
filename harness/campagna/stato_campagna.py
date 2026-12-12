@@ -15,13 +15,15 @@ Stampa in Markdown, da copiare nel diario:
   3. i run di controllo validi, ognuno confrontato con il primo (analysis/ripetibilita.py, D0026).
 
 Codici di uscita: 0 niente da guardare; 1 un run di controllo è fuori tolleranza o non si può confrontare, oppure
-`tagliati` non corrisponde ai run che mancano dalla coda o non ha il formato di D0025 (una lista di {n, data, motivo});
+`tagliati` non corrisponde ai run che mancano dalla coda o non ha il formato di D0025 (una lista di {n, data, motivo},
+con la data scritta AAAA-MM-GG);
 2 `campagna.json` non si legge. I run ancora da fare non sono un'anomalia.
 """
 
 import argparse
 import json
 import sys
+from datetime import date
 from pathlib import Path
 
 import campagna
@@ -40,12 +42,21 @@ def mancanti(stato: dict) -> set[int]:
     return {r["n"] for r in stato["piano"]} - validi(stato) - set(stato["coda"])
 
 
+def data_valida(testo) -> bool:
+    """Un giorno che esiste, scritto AAAA-MM-GG come chiede D0025 (fromisoformat da solo accetta anche 20261214)."""
+    try:
+        return date.fromisoformat(testo).isoformat() == testo
+    except (TypeError, ValueError):
+        return False
+
+
 def annotati(stato: dict) -> tuple[list[dict], bool]:
     """Le voci di `tagliati` nel formato di D0025, {n, data, motivo}, e se tutto il campo ha quel formato."""
     campo = stato.get("tagliati", [])
     if not isinstance(campo, list):
         return [], False
-    voci = [v for v in campo if isinstance(v, dict) and type(v.get("n")) is int and v.get("data") and v.get("motivo")]
+    voci = [v for v in campo if isinstance(v, dict) and type(v.get("n")) is int and data_valida(v.get("data"))
+            and v.get("motivo")]
     return voci, len(voci) == len(campo)
 
 
@@ -145,7 +156,8 @@ def rapporto(stato: dict, cartella: Path, parametri: dict) -> tuple[str, list[st
     voci, in_formato = annotati(stato)
     tolti, scritti = mancanti(stato), {v["n"] for v in voci}
     if not in_formato:
-        anomalie.append("`tagliati` in campagna.json non ha il formato di D0025: una lista di {n, data, motivo}")
+        anomalie.append("`tagliati` in campagna.json non ha il formato di D0025: una lista di {n, data, motivo}, "
+                        "con la data AAAA-MM-GG")
     if tolti - scritti:
         anomalie.append(f"run mancanti dalla coda e non annotati in `tagliati` (D0025): n. {numeri(tolti - scritti)}")
     if scritti - tolti:
