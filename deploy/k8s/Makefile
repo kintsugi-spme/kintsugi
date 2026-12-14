@@ -190,6 +190,12 @@ verifica:
 verifica-m4:
 	$(PYTHON) ../../harness/campagna/verifica_m4.py $(if $(CRITERI),--criteri $(CRITERI))
 
+# A che punto è la campagna (harness/campagna/stato_campagna.py, issue #169): validi per configurazione, tentativi
+# scartati e run di controllo. Legge data/campagna/ (altro: AMBIENTE=<nome>) e non lancia run: si usa tra un blocco e
+# l'altro. Serve PyYAML.
+stato-campagna:
+	$(PYTHON) ../../harness/campagna/stato_campagna.py $(if $(AMBIENTE),--ambiente $(AMBIENTE))
+
 # Reset prima di un run (harness/reset/reset.py, issue #121): la versione resta accesa, ma torna allo stato iniziale
 # (tabelle e code vuote, pod ricreati, nessun ritardo di Toxiproxy) e lo verifica: V1, V2, V3, V4a, V4s e V5 (in V4 il
 # cluster del database si ricrea, circa 40 s; in V5 lo ScaledObject di KEDA, con i worker al minimo). Serve PyYAML.
@@ -209,4 +215,4 @@ run:
 		$(if $(GUASTO),--guasto $(GUASTO)) $(if $(RITMO),--ritmo $(RITMO)) $(if $(MU1),--mu1 $(MU1)) \
 		$(if $(RIPETIZIONE),--ripetizione $(RIPETIZIONE)) $(if $(WORKER),--worker $(WORKER)) $(if $(SONDE),--sonde $(SONDE))
 
-.PHONY: immagine cluster controlla prova $(VERSIONI) cnpg keda osservabilita togli giu verifica verifica-m4 reset run
+.PHONY: immagine cluster controlla prova $(VERSIONI) cnpg keda osservabilita togli giu verifica verifica-m4 stato-campagna reset run
