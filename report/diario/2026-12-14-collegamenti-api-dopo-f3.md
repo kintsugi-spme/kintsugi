@@ -14,8 +14,8 @@ L'API usa `aio_pika.connect`, che interrotta si chiude, e chiude il collegamento
 
 - **Test:** due nuovi in `app/test_broker.py` (broker che non risponde; collegamento tagliato tra API e RabbitMQ vero). Falliscono sul codice di prima: un tentativo interrotto resta aperto, e dopo il taglio i collegamenti sono 2 invece di 1.
 - **Sul cluster**, con 27 ordini/s e il broker fatto cadere 12 volte (9 kill, 3 chiusure ordinate): dopo ogni caduta ogni copia ha un solo collegamento e l'API torna ad accettare. Dopo il primo kill di un pod l'ultimo rifiuto arriva a 2,4–2,5 s, come nei run di F3 (accettazione ferma 2,2–2,7 s); con la chiusura ordinata a 1,4–1,5 s.
+- **Run completo** (`20261214-164747-V3-F3-W1-r1`, commit `53497db`, valido): un collegamento per copia dall'inizio alla fine; accettazione ferma 2,1 s, completamento 2,7 s, 57 richieste rifiutate; dopo il ripristino mediana 5 ms e p95 8 ms come prima.
 
 ## Problemi e limiti
 
 - **Kill ripetuti sullo stesso pod.** Al secondo e terzo kill del broker senza ricreare il pod i rifiuti sono durati 12–16 s e 28–30 s: Kubernetes aspetta sempre di più prima di riavviare il container (`BackOff` negli eventi). Nei run non succede: il reset ricrea il broker e ogni run di F3 ha un solo riavvio.
-- Il run completo con `run.py` sul codice corretto si fa dopo il commit.
