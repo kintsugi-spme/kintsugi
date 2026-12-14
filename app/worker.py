@@ -11,8 +11,9 @@ Se il database non risponde, il worker ritenta lo stesso ordine tenendolo con s�
 né rimetterlo in coda, con attese crescenti (D0003). Dopo TEMPO_MASSIMO_RIPROVE_S l'ordine va nella
 coda dei falliti. Gli altri ordini aspettano in coda: ogni worker ne tiene uno solo (prefetch = 1).
 
-Se il broker cade, il worker si ricollega da solo riprovando ogni ATTESA_RICONNESSIONE_S. È l'unico
-meccanismo di riconnessione, così il tempo di ripresa dopo F3 si spiega con questo ciclo.
+Se il broker cade, il worker si ricollega da solo riprovando ogni ATTESA_RICONNESSIONE_S, e ogni tentativo
+dura al massimo TEMPO_CONNESSIONE_S. È l'unico meccanismo di riconnessione, così il tempo di ripresa dopo F3
+si spiega con questo ciclo.
 """
 
 import asyncio
@@ -31,6 +32,10 @@ from broker import NOME_CODA, dichiara_code
 log = logging.getLogger("kintsugi")
 
 ATTESA_RICONNESSIONE_S = 1.0
+# Senza limite un tentativo partito mentre il broker si riavvia può non avere mai risposta: Linux lo ripete verso la
+# stessa destinazione e il worker resta fuori per più di un minuto (#183). Scaduto il limite se ne apre uno nuovo.
+# Con il broker sano il collegamento si apre in pochi millisecondi.
+TEMPO_CONNESSIONE_S = 2.0
 
 # D0003: la riprova quando il database non risponde.
 # Una scrittura più lenta di così è un errore temporaneo, come un database irraggiungibile.
@@ -135,7 +140,7 @@ async def esegui(url: str, salva: Salva, nome_coda: str = NOME_CODA) -> None:
     """Consuma la coda finché il processo non si ferma, ricollegandosi se il broker cade."""
     while True:
         try:
-            connessione = await aio_pika.connect(url)
+            connessione = await aio_pika.connect(url, timeout=TEMPO_CONNESSIONE_S)
             async with connessione:
                 canale = await connessione.channel()
                 await canale.set_qos(prefetch_count=1)

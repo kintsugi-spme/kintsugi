@@ -117,6 +117,38 @@ def riprova_veloce(monkeypatch):
     monkeypatch.setattr(worker, "LIMITE_SCRITTURA_S", 0.05)
 
 
+def test_un_collegamento_senza_risposta_si_abbandona_e_se_ne_apre_un_altro(monkeypatch):
+    """#183: al posto del broker un server che accetta e non risponde, come un tentativo partito mentre si riavvia."""
+    monkeypatch.setattr(worker, "TEMPO_CONNESSIONE_S", 0.2)
+    monkeypatch.setattr(worker, "ATTESA_RICONNESSIONE_S", 0.01)
+    ricevuti = []
+
+    async def taci(_lettore, scrittore):
+        ricevuti.append(scrittore)
+
+    async def nessun_ordine(_id_ordine, _ts_ricezione):
+        raise AssertionError("non deve arrivare nessun ordine")
+
+    async def secondo_tentativo():
+        return len(ricevuti) >= 2
+
+    async def prova():
+        server = await asyncio.start_server(taci, "127.0.0.1", 0)
+        porta = server.sockets[0].getsockname()[1]
+        compito = asyncio.create_task(worker.esegui(f"amqp://prova:prova@127.0.0.1:{porta}/", nessun_ordine))
+        try:
+            await aspetta(secondo_tentativo, 5)
+        finally:
+            compito.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await compito
+            for scrittore in ricevuti:
+                scrittore.close()
+            server.close()
+
+    asyncio.run(prova())
+
+
 def test_le_attese_crescono_e_poi_restano_a_10_secondi():
     """D0003: 0,5 s, poi 1, 2, 4, 8 s, poi ogni 10 s."""
     assert [worker.attesa_riprova(n) for n in range(8)] == [0.5, 1, 2, 4, 8, 10, 10, 10]
