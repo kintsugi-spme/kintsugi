@@ -215,6 +215,11 @@ def test_la_coda_massima_e_il_massimo_della_coda_degli_ordini(tmp_path):
     assert r["coda_massima"] == 900 and isinstance(r["coda_massima"], int) and "coda" not in r["problemi"]
 
 
+def test_la_coda_del_run_di_prima_non_conta(tmp_path):
+    coda = [(-300, 1720), (-200, 40), (0, 0), (60, 5), (120, 0)]  # prima del carico: il run di prima che si svuota
+    assert una_riga(tmp_path, versione="V3", coda=coda)["coda_massima"] == 5
+
+
 def test_la_coda_massima_c_e_solo_nelle_versioni_con_rabbitmq(tmp_path):
     assert una_riga(tmp_path / "v2", coda=[(0, 5), (5, 7)])["coda_massima"] is None
     r = una_riga(tmp_path / "v3", versione="V3")  # senza prometheus.csv

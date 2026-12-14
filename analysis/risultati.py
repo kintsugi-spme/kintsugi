@@ -27,7 +27,9 @@ scalate e gli svuotamenti delle misure di capacità no) e per ognuna scrive:
                                                       (prometheus.csv)
     coda_massima                                      solo V3 e V5 (le versioni con RabbitMQ): il massimo degli ordini
                                                       in attesa nella coda `ordini` (messages_ready in prometheus.csv,
-                                                      come analysis/capacita.py) in tutto il file, cioè durante il run
+                                                      come analysis/capacita.py) dall'inizio del carico in poi: prima
+                                                      c'è la coda del run precedente che si svuota (l'esportazione
+                                                      prende Prometheus da qualche minuto prima, harness/esporta)
     fuori_dal_service_dopo_s                          solo F7: secondi dal guasto a quando la copia bloccata è uscita
                                                       dal Service (guasto.json, scritto da harness/faults/arresto.py)
     promozione_vista_dopo_s                           solo F4 su V4a e V4s: secondi dal guasto a quando kubectl ha visto
@@ -164,13 +166,17 @@ def worker_secondi(cartella: Path, t0: float, carichi: dict, passo_s: float) -> 
     return round(integrale(pronti, da, da + 60 * float(carichi["w2_finestra_costo_min"]), passo_s), 1)
 
 
-def coda_massima(cartella: Path) -> dict:
-    """Il massimo degli ordini in attesa nella coda `ordini`, su tutti i campioni di `prometheus.csv`."""
+def coda_massima(cartella: Path, t0: float | None) -> dict:
+    """Il massimo degli ordini in attesa nella coda `ordini` nei campioni di `prometheus.csv` da `t0` in poi: quelli di
+    prima sono del run precedente che si svuota."""
+    if t0 is None:
+        raise ErroreDati("meta.json non ha carico_t0")
     valori = [v for (metrica, testo), punti in capacita.leggi_prometheus(cartella).items()
               if metrica.endswith("messages_ready") and capacita.etichette(testo).get("queue") == capacita.CODA_DEGLI_ORDINI
-              for _, v in punti]
+              for istante, v in punti if istante >= t0]
     if not valori:
-        raise ErroreDati(f"prometheus.csv manca o non ha messages_ready della coda {capacita.CODA_DEGLI_ORDINI}")
+        raise ErroreDati(f"prometheus.csv manca o non ha messages_ready della coda {capacita.CODA_DEGLI_ORDINI} "
+                         "dall'inizio del carico")
     massimo = max(valori)
     return {"coda_massima": int(massimo) if massimo.is_integer() else massimo}
 
@@ -214,7 +220,7 @@ def riga_del_run(cartella: Path, meta: dict, parametri: dict) -> dict:
         prova("promozione", lambda: dal_guasto(cartella, "promozione_vista_dopo_s"))
     prova("categorie", lambda: conteggi(cartella))
     if meta["versione"] in CON_CODA:
-        prova("coda massima", lambda: coda_massima(cartella))
+        prova("coda massima", lambda: coda_massima(cartella, t0))
     if t0 is None:
         problemi.append("mediane: meta.json non ha carico_t0")
     else:
