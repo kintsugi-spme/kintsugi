@@ -1,6 +1,6 @@
 # 2026-12-13 — Un run vero per i tipi mai provati, prima della campagna
 
-**Chi:** Gianmarco · **Fase:** F5 · **Durata:** 1,5 h · **Issue:** #171 · **PR:** —
+**Chi:** Gianmarco · **Fase:** F5 · **Durata:** 1,5 h · **Issue:** #171 · **PR:** #185
 
 ## Cosa e perché
 
