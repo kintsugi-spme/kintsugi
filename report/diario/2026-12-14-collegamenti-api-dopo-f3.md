@@ -1,6 +1,6 @@
 # 2026-12-14 — L'API lasciava collegamenti in più dopo la caduta del broker
 
-**Chi:** Gianmarco · **Fase:** F5 · **Durata:** 1 h · **Issue:** #186 · **PR:** —
+**Chi:** Gianmarco · **Fase:** F5 · **Durata:** 1 h · **Issue:** #186 · **PR:** #187
 
 ## Cosa e perché
 
