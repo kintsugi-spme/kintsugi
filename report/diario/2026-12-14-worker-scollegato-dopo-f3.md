@@ -1,6 +1,6 @@
 # 2026-12-14 — Worker scollegato dopo l'arresto del broker
 
-**Chi:** Gianmarco · **Fase:** F5 · **Durata:** 1,5 h · **Issue:** #183 · **PR:** —
+**Chi:** Gianmarco · **Fase:** F5 · **Durata:** 1,5 h · **Issue:** #183 · **PR:** #184
 
 ## Cosa e perché
 
