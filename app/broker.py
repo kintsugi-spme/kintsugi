@@ -6,8 +6,8 @@ Regole di D0002 realizzate qui:
     confermato di aver preso in carico il messaggio, e solleva un errore se non lo conferma.
 
 La connessione si apre alla prima pubblicazione, non all'avvio: con il broker spento l'API deve
-partire lo stesso e le sonde rispondere (D0007). Una volta aperta, la connessione si ripristina
-da sola se il broker si ferma e riparte.
+partire lo stesso e le sonde rispondere (D0007). Se il broker si ferma, la connessione cade e la
+pubblicazione successiva ne apre una nuova: ogni copia dell'API ne ha al più una.
 
 Le code si dichiarano solo con `dichiara_code`, che usano sia l'API sia il worker: RabbitMQ rifiuta
 una seconda dichiarazione con argomenti diversi, quindi gli argomenti stanno in un posto solo.
@@ -44,7 +44,7 @@ class Broker:
     def __init__(self, url: str | None, nome_coda: str = NOME_CODA):
         self._url = url
         self._nome_coda = nome_coda
-        self._connessione: aio_pika.abc.AbstractRobustConnection | None = None
+        self._connessione: aio_pika.abc.AbstractConnection | None = None
         self._canale: aio_pika.abc.AbstractChannel | None = None
         self._blocco = asyncio.Lock()
 
@@ -53,8 +53,11 @@ class Broker:
             raise BrokerNonDisponibile("BROKER_URL non impostato")
         async with self._blocco:
             if self._canale is None or self._canale.is_closed:
+                await self.chiudi()  # quella di prima, se c'è ancora
                 try:
-                    self._connessione = await aio_pika.connect_robust(self._url)
+                    # Non `connect_robust`: interrotta dalla scadenza della richiesta, quella continuerebbe a
+                    # riprovare in sottofondo e si collegherebbe al ritorno del broker, una in più ogni volta (#186).
+                    self._connessione = await aio_pika.connect(self._url)
                     # Le conferme di pubblicazione sono attive per impostazione predefinita.
                     canale = await self._connessione.channel()
                     await dichiara_code(canale, self._nome_coda)
