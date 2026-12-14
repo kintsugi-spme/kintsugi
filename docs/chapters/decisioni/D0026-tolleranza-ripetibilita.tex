@@ -1,4 +1,4 @@
-\begin{decisione}{D0026}{Quando due run danno lo stesso risultato: 10\% sulle mediane, 1~s più l'incertezza sul fermo}{Proposta}{03/12/2026}
+\begin{decisione}{D0026}{Quando due run danno lo stesso risultato: 10\% sulle mediane, 1~s più l'incertezza sul fermo}{Accettata}{11/12/2026}
 
 \contesto
 Il piano chiede, per la fase F4, che il banco di prova dia lo stesso risultato due volte, anche con un run con guasto in mezzo (criterio 1), e dice solo «per esempio 10\% sulla mediana». Non dice su quali grandezze né come trattare il fermo, che si misura in secondi e ha un'incertezza scritta in \texttt{guasto.json}: l'istante del guasto sta tra il primo comando e la conferma, e il fermo misurato può essere più lungo del vero al più di \texttt{incertezza\_s} (\texttt{harness/faults/arresto.py}). La stessa tolleranza serve a D0025, per confrontare i run di controllo dei blocchi (issue \#131).
