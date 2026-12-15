@@ -1,6 +1,6 @@
 # 2026-12-15 — La campagna è creata: seme, commit e blocco 1
 
-**Chi:** Gianmarco · **Fase:** F5 · **Durata:** 1 h · **Issue:** #173 · **PR:** —
+**Chi:** Gianmarco · **Fase:** F5 · **Durata:** 1 h · **Issue:** #173 · **PR:** #188
 
 ## Cosa e perché
 
@@ -20,4 +20,4 @@ Prima del lancio il cluster è stato cancellato e ricreato da `main` (`make giu`
 
 ## Problemi e limiti
 
-- Alle 12:45, prima di ricreare il cluster, la CPU a riposo era usata per il 26 % (soglia 20 %): `mediaanalysisd`, l'analisi delle foto di macOS, usava più di 2 core. È finita da sola; dopo circa un'ora la CPU era usata per il 6 %.
+- Alle 12:45, prima di ricreare il cluster, la CPU a riposo era usata per il 26 % (soglia 20 %): `mediaanalysisd`, l'analisi delle foto di macOS, usava più di 2 core. È finita da sola; mezz'ora dopo, a cluster ricreato, la CPU era usata per il 6 %.
