@@ -1,6 +1,6 @@
 # 2026-12-16 — Campagna: fatti i primi quattro blocchi, 75 run validi su 220
 
-**Chi:** Gianmarco · **Fase:** F5 · **Durata:** 1 h · **Issue:** #173 · **PR:** #
+**Chi:** Gianmarco · **Fase:** F5 · **Durata:** 1 h · **Issue:** #173 · **PR:** #189
 
 ## Cosa e perché
 
