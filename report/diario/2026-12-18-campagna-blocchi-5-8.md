@@ -1,6 +1,6 @@
 # 2026-12-18 — Campagna: fatti i blocchi 5-8, punto di controllo e decisione di non tagliare
 
-**Chi:** Gianmarco · **Fase:** F5 · **Durata:** 1 h · **Issue:** #174 · **PR:** PR_DA_METTERE
+**Chi:** Gianmarco · **Fase:** F5 · **Durata:** 1 h · **Issue:** #174 · **PR:** #191
 
 ## Cosa e perché
 
