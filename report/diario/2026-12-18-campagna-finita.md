@@ -1,6 +1,6 @@
 # 2026-12-18 — Campagna finita: 220 run validi su 220
 
-**Chi:** Gianmarco · **Fase:** F5 · **Durata:** 1 h · **Issue:** #175 · **PR:** PR_DA_METTERE
+**Chi:** Gianmarco · **Fase:** F5 · **Durata:** 1 h · **Issue:** #175 · **PR:** #192
 
 ## Cosa e perché
 
