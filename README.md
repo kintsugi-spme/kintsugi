@@ -247,7 +247,7 @@ make giu        # cancella il cluster
 | **M3** | 25/11/2026 | V1–V3 su kind a 3 nodi; primo guasto misurato |
 | **M3b** | 02/12/2026 | Prova AWS: account e allarme di budget, cluster creato e distrutto, costi noti |
 | **M4** | 09/12/2026 | Banco di prova completo; failover di V4 e scalatura di V5 verificati |
-| **M5** | 16/12/2026 | Campagna di misura locale (<!-- num:run_totali -->220<!-- /num --> run) |
+| **M5** | 20/12/2026 | Campagna di misura locale (<!-- num:run_totali -->220<!-- /num --> run) |
 | **M6** | 30/12/2026 | Sessioni su AWS |
 | **M7** | 13/01/2027 | Consegna |
 
