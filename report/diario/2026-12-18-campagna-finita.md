@@ -70,4 +70,5 @@ Sono quelle del 13/12, tranne `kubectl`. È stata una mia mancanza di attenzione
 ## Problemi e limiti
 
 - **L'archivio non è ancora fuori dal Mac.** Il comando e il posto li deve dare la #172, ancora aperta. La copia di oggi è sullo stesso disco dei dati: protegge da una cancellazione, non da un guasto del Mac, e Francesco non la può scaricare.
+- **Lo script che decide quando parte un blocco non è nel repository.** Aspetta la CPU libera almeno all'85 % per 10 controlli di fila, controlla corrente, commit, coperchio e nodi, e poi lancia `campagna.py` senza modificarla. Chi volesse ripetere la campagna allo stesso modo deve rifarlo a partire da questa descrizione.
 - **Docker Desktop chiuso fra un blocco e l'altro.** La sera del 17/12 e la mattina del 18/12 prima di un lancio era chiuso. Riaperto, il cluster è tornato con gli stessi tre nodi. Nessun run era in corso.
