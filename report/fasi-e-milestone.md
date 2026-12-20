@@ -17,7 +17,7 @@ Progettare e scrivere le previsioni (M1) → costruire l'app (M2) → portarla s
 | **M3** Kubernetes locale | S5 · 25/11/2026 | F3 | V1-V3 su kind a 3 nodi; l'harness minimo misura un crash F1 iniettato dal nodo con risoluzione sotto il secondo | Rivedere il metodo di misura prima di proseguire |
 | **M3b** Prova AWS | S6 · 02/12/2026 | F6 (prova) | Account con allarme di budget attivo; cluster creato e distrutto, costi e limiti noti | Ripianificare (o ridurre) subito la fase AWS, non in S9 |
 | **M4** Banco di prova | S7 · 09/12/2026 | F4 | I criteri di F4 soddisfatti, compresi failover di V4 e scalatura di V5 | **Non parte la campagna F5** |
-| **M5** Campagna locale | S9 · 20/12/2026 | F5 | <!-- num:run_totali -->220<!-- /num --> run validi. **Decisione sulla fase AWS:** sessioni complete, una sola sessione o solo la prova di S6 | Applicare il piano di taglio; mai sotto 10 ripetizioni per F1-F4 e F7 |
+| **M5** Campagna locale | S9 · 23/12/2026 | F5 | <!-- num:run_totali -->220<!-- /num --> run validi. **Decisione sulla fase AWS:** sessioni complete, una sola sessione o solo la prova di S6 | Applicare il piano di taglio; mai sotto 10 ripetizioni per F1-F4 e F7 |
 | **M6** Sessioni AWS | S10 · 30/12/2026 | F6 (sessioni) | Sessioni fatte, risorse distrutte, costi annotati | Ridurre a una sola sessione |
 | **M7** Consegna | S12 · 13/01/2027 | F7, F8 | Report, diario, repository e orale pronti | — |
 
@@ -37,7 +37,7 @@ Progettare e scrivere le previsioni (M1) → costruire l'app (M2) → portarla s
 | Diario e registro decisioni | ■ | ■ | ■ | ■ | ■ | ■ | ■ | ■ | ■ | ■ | ■ | ■ |
 | **Milestone** | | M1 | M2 | | M3 | M3b | M4 | | M5 | M6 | | M7 |
 
-**Inizio di S1: giovedì 22/10/2026.** Ogni settimana va da giovedì a mercoledì; la scadenza di una milestone è l'ultimo giorno della sua settimana. Le stesse scadenze sono impostate sulle milestone di GitHub. Fa eccezione M5: [il 18/12](diario/2026-12-18-campagna-blocchi-5-8.md) è stata spostata da mercoledì 16/12 (S8) a domenica 20/12 (S9), per finire la campagna senza tagliare run.
+**Inizio di S1: giovedì 22/10/2026.** Ogni settimana va da giovedì a mercoledì; la scadenza di una milestone è l'ultimo giorno della sua settimana. Le stesse scadenze sono impostate sulle milestone di GitHub. M5 è stata spostata di una settimana, da mercoledì 16/12 (S8) a mercoledì 23/12 (S9), per finire la campagna senza tagliare run: il [18/12](diario/2026-12-18-campagna-blocchi-5-8.md) al 20/12, poi al 23/12, ultimo giorno di S9.
 
 | S1 | S2 | S3 | S4 | S5 | S6 |
 |---|---|---|---|---|---|
@@ -47,7 +47,7 @@ Progettare e scrivere le previsioni (M1) → costruire l'app (M2) → portarla s
 |---|---|---|---|---|---|
 | 03/12-09/12 | 10/12-16/12 | 17/12-23/12 | 24/12-30/12 | 31/12-06/01 | 07/01-13/01 |
 
-**Attenzione alle feste:** S9-S11 cadono tra il 17/12 e il 06/01. Le sessioni AWS (S9-S10) e l'analisi (S10-S11) sono le attività più esposte: vanno confermate o ripianificate a M5 (20/12) in base alla disponibilità reale dei due.
+**Attenzione alle feste:** S9-S11 cadono tra il 17/12 e il 06/01. Le sessioni AWS (S9-S10) e l'analisi (S10-S11) sono le attività più esposte: vanno confermate o ripianificate a M5 (23/12) in base alla disponibilità reale dei due.
 
 ## Fasi
 
