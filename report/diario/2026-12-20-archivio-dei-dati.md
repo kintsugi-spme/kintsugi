@@ -1,6 +1,6 @@
 # 2026-12-20 — Archivio dei dati fuori dal repository: il comando, il posto e la prima prova
 
-**Chi:** Gianmarco · **Fase:** F5 · **Durata:** 2 h · **Issue:** #172 · **PR:** #PR_DA_METTERE
+**Chi:** Gianmarco · **Fase:** F5 · **Durata:** 2 h · **Issue:** #172 · **PR:** #194
 
 ## Cosa e perché
 
