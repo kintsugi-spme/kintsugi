@@ -215,4 +215,17 @@ run:
 		$(if $(GUASTO),--guasto $(GUASTO)) $(if $(RITMO),--ritmo $(RITMO)) $(if $(MU1),--mu1 $(MU1)) \
 		$(if $(RIPETIZIONE),--ripetizione $(RIPETIZIONE)) $(if $(WORKER),--worker $(WORKER)) $(if $(SONDE),--sonde $(SONDE))
 
-.PHONY: immagine cluster controlla prova $(VERSIONI) cnpg keda osservabilita togli giu verifica verifica-m4 stato-campagna reset run
+# Archivio dei dati fuori dal repository (harness/archivio/archivio.py, issue #172): comprime una cartella di data/ in
+# data/archivio-<nome>-<data>.tar.gz, con la somma di controllo (SHA-256) in un .sha256 accanto, e la ripristina
+# controllando la somma. Non serve PyYAML. Non si lancia durante un run. Come e dove si conservano: data/README.md.
+#   make archivia AMBIENTE=campagna          PARTI=1900: in parti da 1900 MB al massimo
+#   make ripristina ARCHIVIO=archivio-campagna-2026-12-18.tar.gz       il file è in data/;  DOVE=<cartella>: altrove
+archivia:
+	@test -n "$(AMBIENTE)" || { echo "errore: dì quale cartella di data/ archiviare, per esempio  make archivia AMBIENTE=campagna"; exit 1; }
+	$(PYTHON) ../../harness/archivio/archivio.py crea ../../data/$(AMBIENTE) $(if $(PARTI),--parti $(PARTI))
+
+ripristina:
+	@test -n "$(ARCHIVIO)" || { echo "errore: dì quale archivio ripristinare, per esempio  make ripristina ARCHIVIO=archivio-campagna-2026-12-18.tar.gz"; exit 1; }
+	$(PYTHON) ../../harness/archivio/archivio.py ripristina ../../data/$(ARCHIVIO) $(if $(DOVE),--dove $(DOVE))
+
+.PHONY: immagine cluster controlla prova $(VERSIONI) cnpg keda osservabilita togli giu verifica verifica-m4 stato-campagna reset run archivia ripristina

@@ -37,4 +37,34 @@ La sequenza di ripetibilità (`python harness/campagna/sequenza.py`, #131, D0026
 
 La verifica dei criteri di M4 (`make -C deploy/k8s verifica-m4`, #133) mette tutto in `data/verifica-m4-<ora>/`: i cinque run della sequenza di ripetibilità, un run F4 su V1, i run del criterio 4 (due F4 su V4a, due su V4s e un W2 su V5) e le tre misure `svuotamento-V3-<k>w-<data>/`, più `verifica-m4.md`, il riassunto da copiare nel diario (per ogni criterio che cosa si è fatto e il risultato).
 
-L'archivio della campagna si conserva fuori dal repository (es. allegato a una release GitHub o su un drive condiviso), indicando qui dove si trova.
+## Archivio fuori dal repository (#172)
+
+Una cartella di `data/` si conserva come archivio: un file `archivio-<nome>-<data>.tar.gz`, con accanto `archivio-<nome>-<data>.tar.gz.sha256`, la somma di controllo (SHA-256) del file nel formato di `shasum` (`<somma>  <nome del file>`). Si crea e si ripristina con `harness/archivio/archivio.py`: serve solo Python (va bene anche su Windows) e non scrive mai sopra file che esistono già.
+
+**Dove stanno.** Non su GitHub: il repository è pubblico, quindi lo sarebbero anche i dati, e i `meta.json` dei run hanno il nome del computer. I due file si passano nella chat privata tra Gianmarco e Francesco (se serve, con un servizio per inviare file) e ognuno li tiene in `data/`, che git ignora. I run si fanno solo sul MacBook di Gianmarco (D0013): l'archivio nuovo lo crea lui; l'altro, quando l'ha scaricato, lo ripristina e dice se la somma coincide.
+
+**Crea**, dalla radice del repository:
+
+```
+make -C deploy/k8s archivia AMBIENTE=campagna
+```
+
+Scrive `data/archivio-campagna-<oggi>.tar.gz` e il suo `.sha256`, e stampa la somma. Con `PARTI=1900` un archivio più grande di 1900 MB si divide in `.parte001`, `.parte002`, ... (per un servizio con un limite per file): la somma resta quella del file intero. Non si lancia durante un run, perché legge i file mentre si scrivono.
+
+**Ripristina**, su qualunque computer, con i due file in `data/`:
+
+```
+make -C deploy/k8s ripristina ARCHIVIO=archivio-campagna-2026-12-18.tar.gz
+```
+
+Confronta la somma con il `.sha256` e, solo se coincide, crea `data/campagna/`. Se quella cartella ha già dei file si ferma: la si rinomina, oppure si usa `DOVE=<cartella>` per ripristinare altrove (si crea `<cartella>/data/campagna/`). Senza `make`: `python harness/archivio/archivio.py ripristina data/<archivio>.tar.gz`. Per un archivio in parti si scrive il nome senza `.parte001`. Codici di uscita: 0 fatto; 1 la somma non coincide (non estrae niente: il file va rimandato); 2 non si può fare (file che mancano o esistono già, destinazione piena).
+
+**Gli archivi fatti finora:**
+
+| Archivio | Cosa contiene | Dimensione | SHA-256 |
+|---|---|---|---|
+| `archivio-campagna-2026-12-18.tar.gz` | `data/campagna/` a campagna finita: 242 cartelle di run, `campagna.json` e `risultati.csv` (4.682 file). Fatto a mano con `tar`, prima del comando, nello stesso formato | 411 MB | `4d5e15ba177e4b93e74698835585019bfc5b2c8d47e6e47ff1ff0a15e6a5c575` |
+| `archivio-verifica-m4-20261210-163204-2026-12-20.tar.gz` | la verifica dei criteri di M4 del 10/12, quella del [diario](../report/diario/2026-12-09-criterio-4-m4.md) (253 file, 146 MB prima di comprimere) | 15,4 MB | `7dbbb1bfd825d5542b2a7d60208295f7b6240b85a71a5b3a31fdc0ff89077013` |
+| `archivio-verifica-m4-20261209-144854-2026-12-20.tar.gz` | la prima esecuzione della verifica, del 09/12, sul codice di prima (254 file, 140 MB prima di comprimere) | 15,2 MB | `9f508ca1e5bac89575ac7764a069db52ba8dd2bfd07f54ad490238c47feb0dfb` |
+
+Quello della campagna è arrivato anche a Francesco, che il 20/12 ha confermato che è tutto a posto. I due della verifica di M4 sono stati ripristinati in una cartella vuota sul Mac di Gianmarco e risultano identici agli originali.

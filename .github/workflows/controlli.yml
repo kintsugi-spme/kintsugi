@@ -137,6 +137,8 @@ jobs:
         run: pytest -q ../harness/capacita
       - name: Prove della campagna in ordine casuale (harness/campagna)
         run: pytest -q ../harness/campagna
+      - name: Prove dell'archivio dei dati (harness/archivio)
+        run: pytest -q ../harness/archivio
       - name: Prove del cruscotto di Grafana (deploy/k8s)
         run: pytest -q ../deploy/k8s
 
