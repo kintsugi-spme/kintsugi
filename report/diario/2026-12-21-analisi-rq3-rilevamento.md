@@ -1,6 +1,6 @@
 # 2026-12-21 — Analisi preliminare RQ3: rilevare un crash e un blocco (sonde veloci contro sonde standard)
 
-**Chi:** Gianmarco · **Fase:** F5 · **Durata:** 1 h · **Issue:** #177 · **PR:** #PR_DA_METTERE
+**Chi:** Gianmarco · **Fase:** F5 · **Durata:** 1 h · **Issue:** #177 · **PR:** #196
 
 ## Cosa e perché
 

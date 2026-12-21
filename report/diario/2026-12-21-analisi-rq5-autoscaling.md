@@ -1,6 +1,6 @@
 # 2026-12-21 — Analisi preliminare RQ5: l'autoscaling dei worker (V3 contro V5)
 
-**Chi:** Gianmarco · **Fase:** F5 · **Durata:** 1,5 h · **Issue:** #177 · **PR:** #PR_DA_METTERE
+**Chi:** Gianmarco · **Fase:** F5 · **Durata:** 1,5 h · **Issue:** #177 · **PR:** #196
 
 ## Cosa e perché
 

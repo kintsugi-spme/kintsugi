@@ -1,6 +1,6 @@
 # 2026-12-21 — Analisi preliminare RQ2: il broker nasconde i guasti ma diventa un punto debole (V2 contro V3)
 
-**Chi:** Gianmarco · **Fase:** F5 · **Durata:** 1,5 h · **Issue:** #177 · **PR:** #PR_DA_METTERE
+**Chi:** Gianmarco · **Fase:** F5 · **Durata:** 1,5 h · **Issue:** #177 · **PR:** #196
 
 ## Cosa e perché
 
