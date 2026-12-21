@@ -95,4 +95,4 @@ Regione (Irlanda, \texttt{eu-west-1}), famiglia di istanze (a prestazioni fisse)
 \label{fig:deploy-aws}
 \end{figure}
 
-\paragraph{Costi.} La stima per l'intera fase AWS è di circa 15--20 dollari, che si prevede di coprire con i crediti di un account nuovo (da verificare alla creazione dell'account, perché il piano gratuito potrebbe non includere EKS). L'account si apre in S5, prima della prova di S6 (M3b). Il rischio principale è lasciare risorse accese: prima della prova si attiva un allarme di budget e ogni sessione termina con la distruzione del cluster e la verifica che non restino load balancer, volumi o indirizzi IP a pagamento.
+\paragraph{Costi.} La stima per l'intera fase AWS è di circa 15--20 dollari, che si prevede di coprire con i crediti di un account nuovo (da verificare alla creazione dell'account, perché il piano gratuito potrebbe non includere EKS). L'account si apre prima della prova (M3b). Il rischio principale è lasciare risorse accese: prima della prova si attiva un allarme di budget e ogni sessione termina con la distruzione del cluster e la verifica che non restino load balancer, volumi o indirizzi IP a pagamento.

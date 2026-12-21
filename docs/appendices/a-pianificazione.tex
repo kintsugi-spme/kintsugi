@@ -19,8 +19,8 @@ Il progetto dura dodici settimane, dal 22/10/2026 al 13/01/2027. Ogni milestone 
   3/F2 App minima/1/3/20,
   4/F3 Kubernetes locale/2/5/48,
   5/F4 Banco di prova/4/7/55,
-  6/F5 Campagna locale/6/8/48,
-  7/F6 AWS: prova e sessioni/5/6/40,
+  6/F5 Campagna locale/6/9/48,
+  7/F6 AWS: prova e sessioni/9/10/40,
   8/F7 Analisi/9/11/26,
   9/F8 Report e orale/10/12/27} {
   \node[anchor=east] at (-0.2,-\r+0.5) {\n};
@@ -29,10 +29,10 @@ Il progetto dura dodici settimane, dal 22/10/2026 al 13/01/2027. Ogni milestone 
   \node[anchor=west] at (12.6+\h*0.045,-\r+0.5) {\h~h};
 }
 % Sessioni AWS
-\fill[unina!70, rounded corners=1.5pt] (8.05,-6.8) rectangle (9.95,-6.2);
-\node[anchor=west, text=white] at (8.1,-6.5) {sessioni};
+\fill[unina!70, rounded corners=1.5pt] (10.05,-6.8) rectangle (10.95,-6.2);
+\node[text=white, font=\scriptsize] at (10.5,-6.5) {sess.};
 % Milestone
-\foreach \m/\w in {M1/2, M2/3, M3/5, M3b/6, M4/7, M5/8, M6/10, M7/12} {
+\foreach \m/\w in {M1/2, M2/3, M3/5, M4/7, M5/9, M3b/10, M6/11, M7/12} {
   \fill[accento] (\w,-9.65) -- ++(0.13,-0.18) -- ++(-0.13,-0.18) -- ++(-0.13,0.18) -- cycle;
   \node[text=accento, below] at (\w,-9.95) {\m};
 }
@@ -59,15 +59,15 @@ Il progetto dura dodici settimane, dal 22/10/2026 al 13/01/2027. Ogni milestone 
 M1 & 04/11/2026 & Decisioni scritte, parametri fissati, previsioni registrate (tag \texttt{m1}) \\
 M2 & 11/11/2026 & Applicazione minima V1--V3 funzionante, nessun ordine perso con il database fermo per 60~s \\
 M3 & 25/11/2026 & V1--V3 su kind a 3 nodi; un crash (guasto F1) misurato con risoluzione sotto il secondo \\
-M3b & 02/12/2026 & Account AWS con allarme di budget attivo; cluster creato e distrutto, costi e limiti noti \\
 M4 & 09/12/2026 & Banco di prova ripetibile; failover di V4 e scalatura di V5 verificati \\
-M5 & 16/12/2026 & \parametro{run_totali} run validi; decisione sull'estensione della fase AWS \\
-M6 & 30/12/2026 & Sessioni AWS svolte, risorse distrutte, costi annotati \\
+M5 & 23/12/2026 & \parametro{run_totali} run validi; decisione sull'estensione della fase AWS \\
+M3b & 30/12/2026 & Account AWS con allarme di budget attivo; cluster creato e distrutto, costi e limiti noti \\
+M6 & 06/01/2027 & Sessioni AWS svolte, risorse distrutte, costi annotati \\
 M7 & 13/01/2027 & Report, diario, repository e orale pronti \\
 \bottomrule
 \end{tabularx}
 \end{table}
 
-\paragraph{Impegno stimato.} Circa 306 ore in due, cioè circa 12,7 ore a settimana a testa. Le settimane S9--S11 cadono durante le festività: le attività che vi ricadono (sessioni AWS e analisi) si confermano o si ripianificano a M5.
+\paragraph{Impegno stimato.} Circa 306 ore in due, cioè circa 12,7 ore a settimana a testa. Le settimane S9--S11 cadono durante le festività: le attività che vi ricadono (prova e sessioni AWS, analisi) si confermano o si ripianificano a M5.
 
 \paragraph{Piano di taglio.} In caso di ritardo si rinuncia, in quest'ordine, a: perdita di un nodo (guasto F6), V5, latenza del database (guasto F5), parte delle sessioni AWS, replica sincrona di V4 (V4s). Non si rinuncia mai al protocollo di misura, a V1--V3, ai guasti F1--F4 e F7 con 10 ripetizioni, alle previsioni e al diario.
