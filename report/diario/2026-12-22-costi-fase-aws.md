@@ -1,6 +1,6 @@
 # 2026-12-22 — Costi e ore della fase AWS, prima della decisione
 
-**Chi:** Gianmarco · **Fase:** F6 · **Durata:** 3 h · **Issue:** #178 · **PR:** #PR_DA_METTERE
+**Chi:** Gianmarco · **Fase:** F6 · **Durata:** 3 h · **Issue:** #178 · **PR:** #197
 
 <!-- Una voce solo se c'è almeno una di queste: una misura o una verifica con dei numeri, un limite di uno
 strumento (va anche nella tabella di README.md), un problema che ha fatto perdere tempo, una scelta non ovvia
