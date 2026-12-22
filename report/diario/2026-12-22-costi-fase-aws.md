@@ -32,4 +32,4 @@ Cifre usate in D0028, tutte stimate:
 - **Durata delle sessioni, tipo di macchina e numero di macchine** sono ipotesi: il tipo si fissa nella prova (D0009) e la durata nel piano delle sessioni.
 - **Crediti ed EKS:** non è confermato che i crediti coprano la tariffa di EKS né che il piano gratuito includa EKS; AWS dice che i piani gratuiti non hanno accesso a certi servizi. Si verifica alla creazione dell'account (#108).
 - **Le 27 h delle sessioni** non sono scritte in nessun documento: sono 40 meno 13 (differenza calcolata).
-- **La disponibilità nelle feste.** Gianmarco ha detto il 22/12 di essere disponibile, senza giorni precisi; quella di Francesco non è scritta e nella decisione è un punto da completare in revisione.
+- **La disponibilità nelle feste.** Gianmarco ha detto il 22/12 di essere disponibile in tutto il periodo, dal 24/12 al 06/01; quella di Francesco non è scritta e nella decisione è un punto da completare in revisione.
