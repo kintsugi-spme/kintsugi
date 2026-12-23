@@ -1,6 +1,6 @@
 # 2026-12-23 — La verifica dei criteri di M5
 
-**Chi:** Gianmarco · **Fase:** F5 · **Durata:** 1 h · **Issue:** #179
+**Chi:** Gianmarco · **Fase:** F5 · **Durata:** 1 h · **Issue:** #179 · **PR:** #198
 
 ## Cosa abbiamo fatto
 
