@@ -1,4 +1,4 @@
-\begin{decisione}{D0028}{Quante sessioni fare su AWS}{Proposta}{22/12/2026}
+\begin{decisione}{D0028}{Quante sessioni fare su AWS}{Accettata}{23/12/2026}
 
 \contesto
 La milestone M5 chiede di scegliere come svolgere la fase AWS, che serve a RQ6 (quali risultati locali si ripetono su AWS) ed è impostata da D0009 (strumenti e regione per AWS). Le opzioni sono tre: sessioni complete (2 o 3), una sola sessione, oppure la sola prova di M3b con RQ6 dichiarata senza risposta (issue \#178). La prova di M3b (issue \#108--\#112, tutte aperte; l'account non è ancora aperto) è stata spostata dopo M5, a S10 (30/12/2026), e le sessioni sono a M6, S11 (06/01/2027): la decisione si prende quindi prima della prova, con costi \emph{stimati} e non misurati.
@@ -6,13 +6,13 @@ La milestone M5 chiede di scegliere come svolgere la fase AWS, che serve a RQ6 (
 \textbf{Costi (stimati).}
 \begin{itemize}
   \item Un cluster acceso costa circa 0,6~USD l'ora con macchine \texttt{m5.large} e circa 1,0~USD con \texttt{m5.xlarge} (il tipo si fissa nella prova). Il conto è: il controllo di EKS (0,10~USD l'ora), quattro macchine (tre nodi e JMeter), il NAT gateway e l'ALB. I prezzi delle macchine vengono da un sito di terzi, quelli di NAT gateway e ALB sono della regione della Virginia e non dell'Irlanda: vanno verificati nella prova.
-  \item Con sessioni di 4 ore (ipotesi): la prova costa circa 1--2~USD, una sessione 2,4--4,1~USD, tutta la fase con tre sessioni circa 8,5--14,5~USD. Sono dentro i 15--20~USD del capitolo~\ref{cap:deployment}, che lasciano margine per traffico dati, unità di carico dell'ALB e dischi, non contati qui.
+  \item Con sessioni di 4 ore (ipotesi): la prova costa circa 1--2~USD, una sessione 2,4--4,1~USD, tutta la fase con tre sessioni circa 8,4--14,4~USD. Sono dentro i 15--20~USD del capitolo~\ref{cap:deployment}, che lasciano margine per traffico dati, unità di carico dell'ALB e dischi, non contati qui.
   \item Il rischio è lasciare il cluster acceso: circa 15--25~USD al giorno. Per questo prima della prova ci sono l'allarme di budget e lo script che verifica che non resti nulla a pagamento.
   \item Un account nuovo riceve 100~USD di crediti, più fino a 100~USD con alcune attività. Non è confermato che coprano la tariffa di EKS, né che il piano gratuito includa EKS: si sceglie il piano a pagamento e lo si verifica alla creazione dell'account. Se i crediti non bastano, la spesa è dei due autori.
   \item Kubernetes 1.37, la versione di D0009, è disponibile su EKS dal 1--2 ottobre 2026, in supporto standard (0,10~USD l'ora) fino al 1 dicembre 2027.
 \end{itemize}
 
-\textbf{Ore.} La fase F6 vale circa 40~h: 13 per la prova (somma delle stime delle cinque issue) e circa 27 per le sessioni (per differenza). Restano anche F7 (analisi, circa 26~h) e F8 (report, circa 27~h): in tutto circa 93~h tra il 24/12 e il 13/01, cioè circa 15,5~h a settimana a testa, contro le 12,7 del piano, durante le feste. Gianmarco è disponibile in tutto il periodo, dal 24/12 al 06/01 (dichiarato il 22/12). \todo{disponibilità di Francesco tra il 24/12 e il 06/01}
+\textbf{Ore.} La fase F6 vale circa 40~h: 13 per la prova (somma delle stime delle cinque issue) e circa 27 per le sessioni (per differenza). Restano anche F7 (analisi, circa 26~h) e F8 (report, circa 27~h): in tutto circa 93~h tra il 24/12 e il 13/01, cioè circa 15,5~h a settimana a testa, contro le 12,7 del piano, durante le feste. Gianmarco è disponibile in tutto il periodo, dal 24/12 al 06/01 (dichiarato il 22/12), e lo è anche Francesco (dichiarato il 23/12).
 
 \scelta
 \begin{itemize}
