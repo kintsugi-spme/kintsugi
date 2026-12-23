@@ -26,4 +26,4 @@ Sono chiuse tutte le altre issue della milestone, dalla #168 alla #177 e le due 
 
 ## Limiti
 
-I due comandi guardano i file della campagna, non rifanno le misure: un run è valido per i controlli del banco fatti durante la campagna (coerenza delle categorie, CPU a riposo, sonde e risparmio energetico). I dati stanno solo sul Mac di Gianmarco: l'archivio con la somma di controllo è `data/archivio-campagna-2026-12-18.tar.gz` (#172).
+I due comandi guardano i file della campagna, non rifanno le misure: un run è valido per i controlli del banco fatti durante la campagna (coerenza delle categorie, CPU a riposo, sonde e risparmio energetico). I dati dei run stanno sul Mac di Gianmarco (`data/` è ignorata da git). L'archivio con la somma di controllo, `data/archivio-campagna-2026-12-18.tar.gz` (#172), ha altre due copie, nella chat privata tra Gianmarco e Francesco e sul computer di Francesco (voce del [20/12](2026-12-20-archivio-dei-dati.md)).
