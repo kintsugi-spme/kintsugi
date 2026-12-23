@@ -1,0 +1,38 @@
+\begin{decisione}{D0028}{Quante sessioni fare su AWS}{Accettata}{23/12/2026}
+
+\contesto
+La milestone M5 chiede di scegliere come svolgere la fase AWS, che serve a RQ6 (quali risultati locali si ripetono su AWS) ed è impostata da D0009 (strumenti e regione per AWS). Le opzioni sono tre: sessioni complete (2 o 3), una sola sessione, oppure la sola prova di M3b con RQ6 dichiarata senza risposta (issue \#178). La prova di M3b (issue \#108--\#112, tutte aperte; l'account non è ancora aperto) è stata spostata dopo M5, a S10 (30/12/2026), e le sessioni sono a M6, S11 (06/01/2027): la decisione si prende quindi prima della prova, con costi \emph{stimati} e non misurati.
+
+\textbf{Costi (stimati).}
+\begin{itemize}
+  \item Un cluster acceso costa circa 0,6~USD l'ora con macchine \texttt{m5.large} e circa 1,0~USD con \texttt{m5.xlarge} (il tipo si fissa nella prova). Il conto è: il controllo di EKS (0,10~USD l'ora), quattro macchine (tre nodi e JMeter), il NAT gateway e l'ALB. I prezzi delle macchine vengono da un sito di terzi, quelli di NAT gateway e ALB sono della regione della Virginia e non dell'Irlanda: vanno verificati nella prova.
+  \item Con sessioni di 4 ore (ipotesi): la prova costa circa 1--2~USD, una sessione 2,4--4,1~USD, tutta la fase con tre sessioni circa 8,4--14,4~USD. Sono dentro i 15--20~USD del capitolo~\ref{cap:deployment}, che lasciano margine per traffico dati, unità di carico dell'ALB e dischi, non contati qui.
+  \item Il rischio è lasciare il cluster acceso: circa 15--25~USD al giorno. Per questo prima della prova ci sono l'allarme di budget e lo script che verifica che non resti nulla a pagamento.
+  \item Un account nuovo riceve 100~USD di crediti, più fino a 100~USD con alcune attività. Non è confermato che coprano la tariffa di EKS, né che il piano gratuito includa EKS: si sceglie il piano a pagamento e lo si verifica alla creazione dell'account. Se i crediti non bastano, la spesa è dei due autori.
+  \item Kubernetes 1.37, la versione di D0009, è disponibile su EKS dal 1--2 ottobre 2026, in supporto standard (0,10~USD l'ora) fino al 1 dicembre 2027.
+\end{itemize}
+
+\textbf{Ore.} La fase F6 vale circa 40~h: 13 per la prova (somma delle stime delle cinque issue) e circa 27 per le sessioni (per differenza). Restano anche F7 (analisi, circa 26~h) e F8 (report, circa 27~h): in tutto circa 93~h tra il 24/12 e il 13/01, cioè circa 15,5~h a settimana a testa, contro le 12,7 del piano, durante le feste. Gianmarco è disponibile in tutto il periodo, dal 24/12 al 06/01 (dichiarato il 22/12), e lo è anche Francesco (dichiarato il 23/12).
+
+\scelta
+\begin{itemize}
+  \item \textbf{Sessioni complete:} due o tre sessioni su AWS in M6, dopo la prova di M3b. Gli esperimenti sono quelli del capitolo~\ref{cap:deployment}: V2 e V3 con W1 e il guasto F1; V3 anche con i guasti F2 e F3 e, senza guasti, con W2. Il guasto F6 resta facoltativo.
+  \item \textbf{Numero, durata ed esperimenti di ogni sessione} li fissa il piano delle sessioni, scritto dopo la prova. Le issue di M6 si aprono allora, non adesso.
+  \item \textbf{Si riapre dopo la prova} se i costi misurati portano la spesa prevista oltre i 20~USD, se le ore o la disponibilità nelle feste non reggono, o se l'account o EKS pongono limiti non previsti. Il taglio già previsto dal piano per M6 è una sola sessione.
+\end{itemize}
+
+Le alternative scartate:
+\begin{itemize}
+  \item \emph{una sola sessione}: circa 4--6~USD in tutto e circa 13~h in meno (stima), ma RQ6 avrebbe risposta solo sui due punti della sua previsione (il fermo di F1 su V2 più lungo su AWS; zero ordini persi in V3 invariati). Resta il piano di riserva;
+  \item \emph{solo la prova}: circa 1--2~USD e circa 27~h in meno, ma RQ6 resta senza risposta e il limite della validità esterna (capitolo~\ref{cap:validita}) non è mitigato.
+\end{itemize}
+
+\conseguenze
+\begin{itemize}
+  \item RQ6 ha una risposta piena, con la tabella delle differenze tra ambienti. La previsione di RQ6 nel capitolo~\ref{cap:previsioni} non cambia.
+  \item Non si taglia nulla: la tabella delle milestone, l'appendice di pianificazione e il piano della sintesi restano come sono. Se dopo la prova si scende a una sola sessione, si aggiornano insieme a questa decisione e il capitolo~\ref{cap:validita} dichiara le configurazioni non ripetute.
+  \item Costi, limiti e tipo di istanza misurati nella prova sostituiscono queste stime nel capitolo~\ref{cap:deployment} (issue \#112).
+  \item Il costo e le ore di questa decisione sono stime fatte prima della prova: se la prova le smentisce, vale la riapertura.
+\end{itemize}
+
+\end{decisione}
