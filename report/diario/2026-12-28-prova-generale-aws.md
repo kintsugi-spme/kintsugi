@@ -1,6 +1,6 @@
 # 2026-12-28 — Prova generale su AWS: 8 run validi su 8
 
-**Chi:** Gianmarco · **Fase:** F6 · **Durata:** 2 h · **Issue:** #203, #204 · **PR:** da aprire
+**Chi:** Gianmarco · **Fase:** F6 · **Durata:** 2 h · **Issue:** #203, #204 · **PR:** #211
 
 ## Cosa e perché
 
