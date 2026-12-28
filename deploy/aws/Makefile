@@ -42,6 +42,7 @@ immagini:
 	./immagini.sh
 
 accendi: immagini-pronte
+	@$(PYTHON) -c 'import yaml' || { echo "errore: serve PyYAML: make accendi PYTHON=<python che ce l'ha>"; exit 1; }
 	@test "$(CONFERMO)" = si || { echo "Accende 4 macchine, EKS e un ALB: circa 0,57 USD l'ora finché non si lancia make spegni."; \
 		echo "Per partire: make accendi CONFERMO=si"; exit 1; }
 	TIENI_IMMAGINI=si ./pulizia.sh
@@ -53,6 +54,7 @@ kubeconfig:
 	@aws eks update-kubeconfig --region $(REGIONE) --name $(CLUSTER) --alias kintsugi-aws --kubeconfig $(LOCALE)/kubeconfig | $(NASCONDI)
 
 # Il controller dell'ALB si installa solo a cluster finito: i suoi permessi sono l'ultima cosa che eksctl crea.
+# Si riavvia sempre: Helm rifà il certificato a ogni lancio, e con quello vecchio il cluster rifiuta ogni Service nuovo.
 VERSIONE_CONTROLLER := 3.8.0
 controller: kubeconfig
 	@VPC=$$(aws eks describe-cluster --region $(REGIONE) --name $(CLUSTER) --query cluster.resourcesVpcConfig.vpcId --output text) && \
@@ -61,6 +63,7 @@ controller: kubeconfig
 		--repo https://aws.github.io/eks-charts --version $(VERSIONE_CONTROLLER) --namespace kube-system \
 		--set clusterName=$(CLUSTER) --set region=$(REGIONE) --set vpcId="$$VPC" \
 		--set serviceAccount.name=aws-load-balancer-controller --set defaultTags.progetto=kintsugi >/dev/null
+	$(KUBECTL) -n kube-system rollout restart deployment/aws-load-balancer-controller
 	$(KUBECTL) -n kube-system rollout status deployment/aws-load-balancer-controller --timeout=300s
 
 prepara: immagini-pronte
