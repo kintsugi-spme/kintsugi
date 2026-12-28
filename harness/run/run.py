@@ -391,6 +391,10 @@ class Ambiente:
     def ordini_in_attesa(self) -> int | None: ...  # gli ordini pronti nella coda `ordini`; None se non si riesce a saperlo
     def dopo_il_run(self, piano: Piano, cartella: Path) -> dict: ...
 
+    def note(self) -> tuple[dict, list[str]]:
+        """Quello che l'ambiente aggiunge a meta.json a fine run (su AWS: nodi, orologi, CPU) e i suoi avvisi."""
+        return {}, []
+
 
 class Run:
     def __init__(self, piano: Piano, ambiente: Ambiente, cartella: Path, host: dict | None = None, commit: dict | None = None,
@@ -577,6 +581,8 @@ class Run:
         # bassa), e validita.py lo guarda all'inizio e alla fine, come le misure di capacità
         self.scrivi_meta(fine_osservazione=fine, guasto_codice_uscita=codice_guasto, computer_a_fine=a.stato_computer())
         analisi = a.dopo_il_run(p, self.cartella)
+        note, avvisi = a.note()
+        self.avvisi += avvisi
         criteri = leggi_criteri(self.cartella)  # lo ha scritto validita.py in meta.json: va tenuto, il file si riscrive da qui
         con_problemi = {nome: codice for nome, codice in analisi.items() if codice != 0}
         stato = {"stato": "completato"}
@@ -589,13 +595,16 @@ class Run:
                 motivi.append("run non valido: " + "; ".join((criteri or {}).get("motivi") or ["vedi validita.txt"]))
             stato = {"stato": "completato con problemi", "motivo": "; ".join(motivi)}
         self.scrivi_meta(analisi=analisi, avvisi=self.avvisi, ts_fine=come_testo(a.orologio()),
-                         durata_s=round(a.orologio() - inizio, 1), criteri_di_validita=criteri, **stato)
+                         durata_s=round(a.orologio() - inizio, 1), criteri_di_validita=criteri, **note, **stato)
         if motivo == "guasto fallito":
             return 3
         return 1 if con_problemi else 0
 
 
 class AmbienteReale(Ambiente):
+    per_zona = False  # dove il reset vuole le copie dell'API: sul nodo `calcolo` (D0006); su AWS una per zona (aws.py)
+    argomenti_arresto: tuple[str, ...] = ()  # come arresto.py arriva al nodo: di suo, con docker exec nel nodo di kind
+
     def __init__(self, contesto: str = "kind-kintsugi", ingresso: str = "http://localhost:8080", *,
                  tempo_massimo_kubectl_s: float):
         self.contesto, self.ingresso = contesto, ingresso
@@ -616,7 +625,7 @@ class AmbienteReale(Ambiente):
     def reset(self, piano: Piano) -> dict:
         parametri = leggi_parametri()
         versione = modulo_reset.versione_attesa(piano.versione.lower(), parametri, piano.worker)
-        r = modulo_reset.Reset(self.kubectl, versione, self.ingresso)
+        r = modulo_reset.Reset(self.kubectl, versione, self.ingresso, per_zona=self.per_zona)
         return r.esegui()
 
     def controlla_sonde(self, piano: Piano) -> dict:
@@ -625,6 +634,9 @@ class AmbienteReale(Ambiente):
 
     def grafana_accesa(self) -> bool:
         return bool(self.kubectl(CERCA_GRAFANA, self.tempo_massimo_kubectl_s).strip())
+
+    def info_host(self) -> dict:
+        return info_host()
 
     def stato_computer(self) -> dict:
         return stato_computer()
@@ -648,7 +660,7 @@ class AmbienteReale(Ambiente):
     def avvia_carico(self, piano: Piano, cartella: Path):
         porta = porta_udp_libera()  # JMeter ascolta Shutdown e StopTestNow solo qui: non un altro JMeter rimasto acceso
         argomenti = [sys.executable, str(RADICE / "harness/jmeter/carico.py"), "--uscita", str(cartella / "client.csv"),
-                     "--porta-comandi", str(porta)]
+                     "--porta-comandi", str(porta), "--url", self.ingresso.rstrip("/") + "/ordini"]
         if piano.carico == "W2":
             argomenti += ["--profilo", "w2", "--mu1", f"{piano.mu1:g}"]
         else:
@@ -661,7 +673,7 @@ class AmbienteReale(Ambiente):
         argomenti = [sys.executable, str(RADICE / f"harness/faults/{script}.py"), "--cartella", str(cartella),
                      "--contesto", self.contesto, "--alle", come_testo(alle)]
         if script == "arresto":
-            argomenti += ["--guasto", piano.guasto]
+            argomenti += ["--guasto", piano.guasto, *self.argomenti_arresto]
         return ProcessoReale(argomenti, cartella / "guasto.txt")
 
     def ts_guasto(self, cartella: Path) -> float | None:
@@ -795,6 +807,14 @@ def leggi_parametri() -> dict:
         return yaml.safe_load(f)
 
 
+def crea_ambiente(piattaforma: str, contesto: str | None, ingresso: str | None, tempo_massimo_kubectl_s: float) -> AmbienteReale:
+    scelti = {k: v for k, v in (("contesto", contesto), ("ingresso", ingresso)) if v is not None}
+    if piattaforma == "aws":
+        import aws  # solo lì: in locale non serve
+        return aws.AmbienteAWS(**scelti, tempo_massimo_kubectl_s=tempo_massimo_kubectl_s)
+    return AmbienteReale(**scelti, tempo_massimo_kubectl_s=tempo_massimo_kubectl_s)
+
+
 def id_del_run(piano: Piano, ora: datetime) -> str:
     return f"{ora.strftime('%Y%m%d-%H%M%S')}-{piano.id}"
 
@@ -812,7 +832,10 @@ def main() -> None:
     parser.add_argument("--mu1", type=float, default=None, help="capacità di un worker in ordini/s (W2)")
     parser.add_argument("--ripetizione", type=int, default=1)
     parser.add_argument("--ambiente", default="locale", help="cartella di data/ (predefinita: locale)")
-    parser.add_argument("--contesto", default="kind-kintsugi")
+    parser.add_argument("--piattaforma", choices=["locale", "aws"], default="locale",
+                        help="aws: i run dalla macchina di JMeter del cluster di deploy/aws (harness/run/aws.py)")
+    parser.add_argument("--contesto", default=None, help="contesto di kubectl (predefinito: quello della piattaforma)")
+    parser.add_argument("--ingresso", default=None, help="indirizzo dell'API (predefinito: quello della piattaforma)")
     parser.add_argument("--senza-controllo-cpu", action="store_true",
                         help="non misura la CPU del Mac a riposo prima del reset (solo per le prove: meta.json lo dice)")
     a = parser.parse_args()
@@ -830,8 +853,11 @@ def main() -> None:
     cartella = RADICE / "data" / a.ambiente / id_del_run(piano, datetime.now(timezone.utc))
     if shutil.which("caffeinate"):  # il Mac non va in stop finché questo processo è vivo (limite del 10/11)
         subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())])
-    ambiente = AmbienteReale(a.contesto, tempo_massimo_kubectl_s=float(parametri["run"]["tempo_massimo_kubectl_s"]))
-    run = Run(piano, ambiente, cartella, info_host(), info_commit(), controllo_cpu=not a.senza_controllo_cpu)
+    try:
+        ambiente = crea_ambiente(a.piattaforma, a.contesto, a.ingresso, float(parametri["run"]["tempo_massimo_kubectl_s"]))
+    except (RuntimeError, subprocess.SubprocessError, OSError) as errore:
+        sys.exit(f"errore: {getattr(errore, 'stderr', None) or errore}")
+    run = Run(piano, ambiente, cartella, ambiente.info_host(), info_commit(), controllo_cpu=not a.senza_controllo_cpu)
     codice = run.esegui()
     stato = run.meta.get("stato")
     print(f"run {cartella.name}: {stato}" + (f" ({run.meta.get('motivo')})" if run.meta.get("motivo") else "")

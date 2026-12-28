@@ -70,6 +70,8 @@ SANO = "Cluster in healthy state"  # la fase del cluster quando tutte le istanze
 SCALEDOBJECT = "worker"  # V5: lo ScaledObject di KEDA sui worker (deploy/k8s/overlays/v5)
 AUTOSCALER = "keda-hpa-worker"  # l'autoscaler di Kubernetes che KEDA crea per lo ScaledObject
 CODE = ("ordini", "ordini.falliti")
+ZONA = "topology.kubernetes.io/zone"
+CONTESTO_AWS = "kintsugi-aws"  # il cluster di prova su AWS (deploy/aws/Makefile): l'unico, oltre a kind, che si può azzerare
 ATTESA_S = 180  # per ogni passo; il database e il broker, a freddo, possono scaricare un'immagine
 ATTESA_CLUSTER_S = 600  # il cluster di PostgreSQL di V4: initdb, primario, poi la copia dello standby (come il Makefile)
 
@@ -148,8 +150,18 @@ def componente(pod: dict) -> str:
     return "db" if RUOLO_ISTANZA in etichette or "cnpg.io/podRole" in etichette else etichette.get("app", "?")
 
 
-def controlla_pod(pods: dict, nodi: dict, versione: Versione, uid_prima: set[str]) -> list[str]:
+def controlla_zone(pods_api: list[dict], nodi: dict, copie: int) -> list[str]:
+    """AWS: una copia dell'API per zona (report/piano-sessioni-aws.md), al posto della regola «tutte su `calcolo`»."""
+    zona_del_nodo = {n["metadata"]["name"]: n["metadata"].get("labels", {}).get(ZONA) for n in nodi["items"]}
+    zone = [zona_del_nodo.get(p["spec"].get("nodeName")) for p in pods_api if not in_chiusura(p)]
+    if None in zone or len(set(zone)) != copie:
+        return [f"le copie dell'API stanno nelle zone {', '.join(sorted(str(z) for z in zone))}: ne serve una per zona"]
+    return []
+
+
+def controlla_pod(pods: dict, nodi: dict, versione: Versione, uid_prima: set[str], per_zona: bool = False) -> list[str]:
     """I controlli sui pod, dall'uscita di `kubectl get pods -o json` e `get nodes -o json`. Un problema per riga.
+    Con `per_zona` (AWS) le copie dell'API devono stare una per zona e non sul nodo `calcolo`.
 
     Un pod di prima del reset si riconosce dall'uid e non dal nome: CloudNativePG ricrea le istanze con lo stesso
     nome (`db-1`, `db-2`)."""
@@ -171,7 +183,7 @@ def controlla_pod(pods: dict, nodi: dict, versione: Versione, uid_prima: set[str
         if not pronto(pod):
             problemi.append(f"{nome} non è pronto")
         atteso = versione.attesi().get(app)
-        if atteso:
+        if atteso and not (per_zona and app == "api"):
             nodo = pod["spec"].get("nodeName")
             if atteso[1] == "per ruolo":
                 istanza = pod["metadata"]["labels"].get(RUOLO_ISTANZA)
@@ -189,6 +201,8 @@ def controlla_pod(pods: dict, nodi: dict, versione: Versione, uid_prima: set[str
         n = sum(1 for p in per_componente.get(app, []) if not in_chiusura(p))
         if n != copie:
             problemi.append(f"{app}: {n} copie, ne servono {copie}")
+    if per_zona:
+        problemi += controlla_zone(per_componente.get("api", []), nodi, versione.api)
     for app in per_componente:
         if app not in versione.attesi():
             problemi.append(f"{app}: c'è un componente che questa versione non ha")
@@ -276,10 +290,12 @@ def aspetta(condizione, cosa: str, attesa_s: float = ATTESA_S) -> None:
 class Reset:
     """Un reset: tiene il `kubectl` (una funzione che prende la lista di argomenti e dà l'uscita)."""
 
-    def __init__(self, kubectl, versione: Versione, ingresso: str | None = None, risponde=None):
+    def __init__(self, kubectl, versione: Versione, ingresso: str | None = None, risponde=None,
+                 per_zona: bool = False):
         self.k = kubectl
         self.v = versione
         self.ingresso = ingresso
+        self.per_zona = per_zona  # AWS: una copia dell'API per zona
         self.risponde = risponde or risponde_http
 
     def pods(self) -> dict:
@@ -395,7 +411,8 @@ class Reset:
             aspetta(risponde_di_fila, f"l'ingresso {self.ingresso} non risponde", 60)
 
     def controlli(self, uid_prima: set[str]) -> list[str]:
-        problemi = controlla_pod(self.pods(), json.loads(self.k(["get", "nodes", "-o", "json"])), self.v, uid_prima)
+        problemi = controlla_pod(self.pods(), json.loads(self.k(["get", "nodes", "-o", "json"])), self.v, uid_prima,
+                                 self.per_zona)
         if self.v.replica:
             stato = self.cluster().get("status", {})
             if stato.get("phase") != SANO:
@@ -475,8 +492,8 @@ def main() -> None:
     parser.add_argument("--ingresso", default="http://localhost:8080", help="indirizzo dell'API dal computer")
     parser.add_argument("--contesto", default="kind-kintsugi")
     argomenti = parser.parse_args()
-    if not argomenti.contesto.startswith("kind-"):
-        sys.exit(f"errore: il contesto {argomenti.contesto} non è un cluster kind: il reset cancella i dati")
+    if not argomenti.contesto.startswith("kind-") and argomenti.contesto != CONTESTO_AWS:
+        sys.exit(f"errore: il contesto {argomenti.contesto} non è un cluster di prova: il reset cancella i dati")
 
     def kubectl(parametri: list[str]) -> str:
         return subprocess.run(["kubectl", "--context", argomenti.contesto, *parametri],
@@ -484,7 +501,7 @@ def main() -> None:
 
     try:
         versione = versione_attesa(argomenti.versione, leggi_parametri(), argomenti.worker)
-        risultato = Reset(kubectl, versione, argomenti.ingresso).esegui()
+        risultato = Reset(kubectl, versione, argomenti.ingresso, per_zona=argomenti.contesto == CONTESTO_AWS).esegui()
     except (ErroreReset, subprocess.CalledProcessError, FileNotFoundError) as errore:
         sys.exit(f"errore: {getattr(errore, 'stderr', None) or errore}")
     if argomenti.cartella:

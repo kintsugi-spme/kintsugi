@@ -1,0 +1,10 @@
+# Gli strumenti dei run su AWS (#204): la macchina di JMeter e un pod per nodo da cui partono i guasti. Restano accesi per
+# tutta la sessione e stanno in un namespace loro, così `make togli` non li tocca.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - namespace.yaml
+  - nodo.yaml
+  - jmeter.yaml
+  - permessi.yaml

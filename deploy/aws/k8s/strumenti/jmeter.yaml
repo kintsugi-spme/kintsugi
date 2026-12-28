@@ -1,0 +1,53 @@
+# La macchina del carico: JMeter, run.py e la campagna. Ha un nodo tutto suo, su cui non va nessun altro pod dell'app.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: jmeter
+  namespace: strumenti
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: jmeter
+  namespace: strumenti
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: jmeter
+  template:
+    metadata:
+      labels:
+        app: jmeter
+    spec:
+      serviceAccountName: jmeter
+      nodeSelector:
+        kintsugi/ruolo: jmeter
+      tolerations:
+        - { key: kintsugi/ruolo, operator: Equal, value: jmeter, effect: NoSchedule }
+      containers:
+        - name: jmeter
+          image: kintsugi-jmeter:dev
+          imagePullPolicy: IfNotPresent
+          env:
+            # Da qui avvio.sh legge il commit da scaricare, e `make v2` / `make v3` l'immagine dell'app.
+            - { name: IMMAGINE_APP, value: kintsugi:dev }
+            - name: NODO
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+          # Pronto quando il repository è al commit giusto. Nessun limite di CPU: il nodo è tutto suo.
+          readinessProbe:
+            exec:
+              command: ["test", "-f", "/tmp/pronto"]
+            periodSeconds: 2
+          volumeMounts:
+            - { name: lavoro, mountPath: /lavoro }
+      volumes:
+        # Sul disco del nodo e non nel pod: se il pod si ricrea, i dati dei run ci sono ancora.
+        - name: lavoro
+          hostPath:
+            path: /var/kintsugi
+            type: DirectoryOrCreate
