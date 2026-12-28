@@ -1,6 +1,6 @@
 # 2026-12-28 — Script di pulizia AWS: provato sull'account vuoto
 
-**Chi:** Gianmarco · **Fase:** F6 · **Durata:** 1 h · **Issue:** #110 · **PR:** da aprire
+**Chi:** Gianmarco · **Fase:** F6 · **Durata:** 1 h · **Issue:** #110 · **PR:** #201
 
 ## Cosa e perché
 
