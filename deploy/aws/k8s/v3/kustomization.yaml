@@ -1,0 +1,9 @@
+# V3 su AWS: quella di deploy/k8s più le differenze di comune/. Si accende con `make v3` da deploy/aws.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../../k8s/overlays/v3
+
+components:
+  - ../comune

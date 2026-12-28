@@ -1,0 +1,29 @@
+# Le sole differenze tra una versione locale e la stessa su AWS (#203). v2/ e v3/ prendono la versione da deploy/k8s e
+# aggiungono questo: copie, risorse, sonde e tempi restano quelli locali. L'elenco completo delle differenze è in README.md.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+patches:
+  # L'immagine si scarica dal registro: in locale è già nei nodi. L'indirizzo lo mette `make v2` / `make v3`, perché
+  # contiene l'identificativo dell'account e non può stare nel repository.
+  - target:
+      kind: Deployment
+      name: api|worker
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/imagePullPolicy
+        value: IfNotPresent
+  # Una copia dell'API per zona. In locale stanno insieme sul nodo `calcolo`.
+  - target:
+      kind: Deployment
+      name: api
+    patch: |-
+      - op: add
+        path: /spec/template/spec/topologySpreadConstraints
+        value:
+          - maxSkew: 1
+            topologyKey: topology.kubernetes.io/zone
+            whenUnsatisfiable: DoNotSchedule
+            labelSelector:
+              matchLabels:
+                app: api

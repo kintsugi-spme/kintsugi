@@ -1,21 +1,23 @@
-# AWS: il cluster della prova
+# AWS: il cluster delle sessioni
 
-`cluster.yaml` descrive il cluster EKS (Kubernetes gestito da AWS) della prova di M3b; `eksctl` lo crea e lo distrugge. Le scelte e i motivi sono in D0009 (strumenti e regione per AWS).
+Le stesse V2 e V3 del cluster locale, su EKS (Kubernetes gestito da AWS). Le scelte e i motivi sono in D0009 (strumenti e regione per AWS); quali run si fanno è nel [piano delle sessioni](../../report/piano-sessioni-aws.md).
 
-**Acceso costa circa 0,32 USD l'ora** (0,35 con un ALB; prezzi di listino, traffico escluso) e consuma i crediti dell'account: si distrugge appena finita la prova.
+**Acceso costa circa 0,57 USD l'ora** (prezzi di listino, traffico escluso) e consuma i crediti dell'account: si distrugge appena finita la sessione.
 
 | Cosa | Valore |
 |---|---|
-| Regione e zone | Stoccolma, `eu-north-1` (`a` e `b`) |
+| Regione e zone | Stoccolma, `eu-north-1` (`a`, `b` e `c`) |
 | Kubernetes | 1.37, come in locale |
-| Nodi | 2 `m7i-flex.large` (2 vCPU, 8 GiB, x86), solo per la prova |
+| Nodi | 4 `m7i-flex.large` (2 vCPU, 8 GiB, x86): `dati` in zona `a`, `calcolo` in `b` e in `c`, `jmeter` in `a` |
 | NAT gateway | nessuno: i nodi hanno un indirizzo pubblico |
 | Componenti aggiuntivi | driver EBS (nel file), AWS Load Balancer Controller (con Helm) |
 | Etichetta comune | `progetto=kintsugi` |
 
+Il nodo `jmeter` è riservato al generatore di carico (*taint*): non ci va nessun pod dell'applicazione, quindi JMeter non toglierà CPU a quello che misura. Lo usa la #204 (guasti, carico e misure fuori dal Mac).
+
 ## Prima di cominciare
 
-Servono AWS CLI (2.32 o successiva), `eksctl`, `kubectl` e `helm`. Dalla radice del repository:
+Servono AWS CLI (2.32 o successiva), `eksctl`, `kubectl`, `helm` e Docker. Dalla radice del repository:
 
 ```bash
 aws login                                                       # credenziali temporanee, fuori dal repository
@@ -23,38 +25,43 @@ aws configure get region                                        # deve dire eu-n
 eksctl create cluster -f deploy/aws/cluster.yaml --dry-run      # controlla il file, non crea nulla
 ```
 
-La prova a vuoto controlla il file, non i limiti dell'account. Il file ha creato il cluster il 28/12/2026 sul piano gratuito, in circa 20 minuti.
+La prova a vuoto controlla il file, non i limiti dell'account.
 
-## Creare
+## Una sessione
 
-```bash
-eksctl create cluster -f deploy/aws/cluster.yaml
-kubectl get nodes -L topology.kubernetes.io/zone                # due nodi, uno per zona
-```
+Da questa cartella, con il commit già su GitHub e nessuna modifica in sospeso:
 
-Poi il controller che crea l'ALB, **solo quando `eksctl create cluster` è finito**: i suoi permessi sono in `cluster.yaml` e sono l'ultima cosa che `eksctl` crea. Se il controller parte prima usa i permessi del nodo e AWS lo rifiuta (`AccessDenied`); si rimedia con `kubectl -n kube-system rollout restart deploy/aws-load-balancer-controller`. `defaultTags` mette l'etichetta comune sui bilanciatori:
+| Passo | Comando | Che cosa fa |
+|---|---|---|
+| 1 | `make immagini` | costruisce l'immagine per x86 e la pubblica nel registro dell'account (ECR), con l'impronta fissata |
+| 2 | `make accendi CONFERMO=si` | controlla che l'account sia pulito, crea il cluster (circa 20 minuti) e ci mette tutto. **Da qui si paga** |
+| 3 | `make v2` o `make v3` | la versione da zero, come in `deploy/k8s` |
+| 4 | `make spegni` | toglie tutto, distrugge il cluster (circa 15 minuti) e lancia `pulizia.sh` |
 
-```bash
-VPC=$(aws eks describe-cluster --name kintsugi-prova --query cluster.resourcesVpcConfig.vpcId --output text)
-helm install aws-load-balancer-controller aws-load-balancer-controller \
-  --repo https://aws.github.io/eks-charts --version 3.8.0 --namespace kube-system \
-  --set clusterName=kintsugi-prova --set region=eu-north-1 --set vpcId="$VPC" \
-  --set serviceAccount.name=aws-load-balancer-controller --set defaultTags.progetto=kintsugi
-```
+Se `accendi` si ferma dopo che il cluster è nato, si riparte da `make prepara`.
+
+A fine fase `make registro-togli` cancella le immagini: tra una sessione e l'altra restano, e occupano spazio a pagamento (pochi centesimi al mese).
+
+Indirizzo del registro e permessi del cluster contengono l'identificativo dell'account: stanno in `.locale/`, che git ignora.
+
+## Che cosa cambia rispetto al locale
+
+Copie, risorse, sonde, tempi e configurazione dell'applicazione sono gli stessi: `k8s/v2` e `k8s/v3` partono dai manifest di `deploy/k8s`, e `test_manifest.py` fallisce se compare una differenza che non è in questo elenco.
+
+| Che cosa | In locale | Su AWS |
+|---|---|---|
+| Immagine | caricata nei nodi | scaricata dal registro, con l'impronta; x86 invece di ARM |
+| Copie dell'API | tutte sul nodo `calcolo` | una per zona, quindi una anche sul nodo `dati` |
+| Ingresso | porta 8080 del computer, verso il Service | ALB interno alla rete, direttamente verso i pod |
+| Copia pronta | quando risponde `/readyz` | quando risponde `/readyz` **e** anche l'ALB la considera pronta (*pod readiness gate*) |
+| Dischi | del nodo | EBS `gp3`, nella zona di `dati` |
 
 ## Distruggere
 
-**L'ordine conta.** ALB e dischi li crea Kubernetes, non `eksctl`: se si cancella prima il cluster possono restare accesi, e a pagamento.
+`make spegni` segue l'ordine giusto. **L'ordine conta:** ALB e dischi li crea Kubernetes, non `eksctl`; se si cancella prima il cluster possono restare accesi, e a pagamento.
 
-1. Togliere gli Ingress e i volumi (`kubectl delete ingress,pvc --all --all-namespaces`), dopo i pod che usano i volumi.
-2. Aspettare che ALB e dischi spariscano da AWS.
-3. Distruggere il cluster e aspettare la fine:
-
-```bash
-eksctl delete cluster -f deploy/aws/cluster.yaml --wait
-```
-
-4. Controllare che non resti nulla a pagamento, con lo script qui sotto.
+- Se si interrompe, si rilancia. Se il cluster non risponde più: `eksctl delete cluster -f cluster.yaml --wait`, poi `./pulizia.sh`; un bilanciatore o un disco che compare lì va tolto a mano.
+- **La sessione è finita solo quando `pulizia.sh` esce con 0.**
 
 ## Controllare che non resti nulla a pagamento
 
@@ -66,8 +73,8 @@ deploy/aws/pulizia.sh
 
 **Quando lanciarlo:**
 
-- **prima** di creare il cluster: deve uscire con 0, così quello che si trova dopo è della sessione;
-- **dopo ogni distruzione**, della prova e di ogni sessione di M6: finché non esce con 0 la sessione non è finita;
+- **prima** di creare il cluster (`make accendi` lo fa da solo): deve uscire con 0, così quello che si trova dopo è della sessione;
+- **dopo ogni distruzione** (`make spegni` lo fa da solo): finché non esce con 0 la sessione non è finita;
 - ogni volta che un comando di `eksctl` si interrompe a metà.
 
 | Codice | Vuol dire |
@@ -78,4 +85,10 @@ deploy/aws/pulizia.sh
 
 Subito dopo la distruzione alcune risorse possono comparire ancora per qualche minuto: si aspetta e si rilancia. Se resta un bilanciatore, l'ha creato Kubernetes e `eksctl` non lo cancella: va tolto a mano.
 
-Guarda cluster EKS, pile CloudFormation, macchine, NAT gateway, bilanciatori, gruppi di sicurezza, dischi, snapshot, IP elastici e interfacce di rete nella regione di D0009 (strumenti e regione per AWS); macchine e NAT gateway anche nelle altre regioni, se l'account le può leggere.
+Con `TIENI_IMMAGINI=si` le immagini nel registro si elencano ma non contano: serve tra una sessione e l'altra.
+
+Guarda cluster EKS, pile CloudFormation, macchine, NAT gateway, bilanciatori, gruppi di sicurezza, dischi, snapshot, IP elastici, interfacce di rete e immagini nel registro nella regione di D0009 (strumenti e regione per AWS); macchine e NAT gateway anche nelle altre regioni, se l'account le può leggere.
+
+## Provare senza AWS
+
+I manifest si provano su un cluster kind con le stesse etichette sui nodi: `make componenti` e `make v2` con `CONTESTO=kind-<nome>` e `IMMAGINE_APP=kintsugi:dev`. Restano fuori ALB, dischi EBS, registro e permessi di AWS.
