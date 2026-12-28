@@ -54,4 +54,28 @@ helm install aws-load-balancer-controller aws-load-balancer-controller \
 eksctl delete cluster -f deploy/aws/cluster.yaml --wait
 ```
 
-4. Controllare che non resti nulla a pagamento (script di pulizia, #110).
+4. Controllare che non resti nulla a pagamento, con lo script qui sotto.
+
+## Controllare che non resti nulla a pagamento
+
+`pulizia.sh` elenca le risorse rimaste nell'account. Legge soltanto, non cancella nulla. Serve l'accesso con `aws login`.
+
+```bash
+deploy/aws/pulizia.sh
+```
+
+**Quando lanciarlo:**
+
+- **prima** di creare il cluster: deve uscire con 0, così quello che si trova dopo è della sessione;
+- **dopo ogni distruzione**, della prova e di ogni sessione di M6: finché non esce con 0 la sessione non è finita;
+- ogni volta che un comando di `eksctl` si interrompe a metà.
+
+| Codice | Vuol dire |
+|---|---|
+| 0 | non è rimasto nulla |
+| 1 | è rimasto qualcosa, elencato riga per riga |
+| 2 | almeno un controllo non è riuscito: **non** vuol dire che l'account è pulito |
+
+Subito dopo la distruzione alcune risorse possono comparire ancora per qualche minuto: si aspetta e si rilancia. Se resta un bilanciatore, l'ha creato Kubernetes e `eksctl` non lo cancella: va tolto a mano.
+
+Guarda cluster EKS, pile CloudFormation, macchine, NAT gateway, bilanciatori, gruppi di sicurezza, dischi, snapshot, IP elastici e interfacce di rete nella regione di D0009 (strumenti e regione per AWS); macchine e NAT gateway anche nelle altre regioni, se l'account le può leggere.
