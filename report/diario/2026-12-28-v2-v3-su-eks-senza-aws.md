@@ -1,6 +1,6 @@
 # 2026-12-28 — V2, V3 e i run di AWS provati prima di accendere AWS
 
-**Chi:** Gianmarco · **Fase:** F6 · **Durata:** ? h · **Issue:** #203, #204 · **PR:** #210
+**Chi:** Gianmarco · **Fase:** F6 · **Durata:** 5 h · **Issue:** #203, #204 · **PR:** #210
 
 ## Cosa e perché
 
