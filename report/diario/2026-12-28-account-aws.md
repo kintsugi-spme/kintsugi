@@ -1,6 +1,6 @@
 # 2026-12-28 — Account AWS: cosa include e dove ci scostiamo dalla issue
 
-**Chi:** Gianmarco · **Fase:** F6 · **Durata:** 1 h · **Issue:** #108 · **PR:** da aprire
+**Chi:** Gianmarco · **Fase:** F6 · **Durata:** 1 h · **Issue:** #108 · **PR:** #199
 
 ## Cosa e perché
 
