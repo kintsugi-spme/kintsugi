@@ -1,0 +1,35 @@
+# Un pod su ogni nodo che vede i processi del nodo (`hostPID`) ed è amministratore: sostituisce `docker exec` nel nodo di
+# kind, che su AWS non esiste. Lo usano i guasti (il segnale parte dal nodo, D0016), la lettura della CPU del nodo e quella
+# del suo orologio. Tra un comando e l'altro dorme.
+# Non è `privileged`: per vedere i processi e mandare un segnale non serve.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: nodo
+  namespace: strumenti
+spec:
+  selector:
+    matchLabels:
+      app: nodo
+  template:
+    metadata:
+      labels:
+        app: nodo
+    spec:
+      hostPID: true
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 1
+      # Anche sulla macchina di JMeter: se ne misura l'orologio e la CPU come per gli altri.
+      tolerations:
+        - { key: kintsugi/ruolo, operator: Exists }
+      containers:
+        - name: nodo
+          # L'immagine dell'app c'è già su ogni nodo e ha quello che serve (sh, grep e un `date` con i nanosecondi).
+          image: kintsugi:dev
+          imagePullPolicy: IfNotPresent
+          command: ["sleep", "infinity"]
+          securityContext:
+            runAsUser: 0
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { memory: 64Mi }

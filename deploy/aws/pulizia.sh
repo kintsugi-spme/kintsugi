@@ -4,6 +4,8 @@
 #
 #   deploy/aws/pulizia.sh                    nella regione di D0009
 #   REGIONE=eu-west-1 deploy/aws/pulizia.sh  in un'altra
+#   TIENI_IMMAGINI=si deploy/aws/pulizia.sh  le immagini nel registro si elencano ma non contano: tra una sessione e
+#                                            l'altra di M6 restano (pochi centesimi al mese), a fine fase si tolgono
 #
 # Codice di uscita:  0  non è rimasto nulla
 #                    1  è rimasto qualcosa: è elencato
@@ -69,6 +71,7 @@ cerca "Snapshot dei dischi" "$REGIONE" ec2 describe-snapshots --owner-ids self \
 cerca "IP elastici" "$REGIONE" ec2 describe-addresses --query 'Addresses[].[AllocationId,PublicIp]'
 cerca "Interfacce di rete" "$REGIONE" ec2 describe-network-interfaces \
   --query 'NetworkInterfaces[].[NetworkInterfaceId,Status,Description]'
+cerca "Immagini nel registro (ECR)" "$REGIONE" ecr describe-repositories --query 'repositories[].[repositoryName]'
 for r in $REGIONI; do
   [ "$r" = "$REGIONE" ] || macchine_e_nat "$r"
 done
@@ -92,6 +95,8 @@ for voce in "$TMP"/*.voce; do
     falliti=$((falliti + 1))
     echo "  ERRORE   $nome$dove: controllo non riuscito"
     nascondi <"$base.err" | sed '/^$/d; s/^/             /'
+  elif [ -s "$base.out" ] && [ "$nome" = "Immagini nel registro (ECR)" ] && [ "${TIENI_IMMAGINI:-}" = si ]; then
+    echo "  tenuto   $nome: $(wc -l <"$base.out" | tr -d ' '), da togliere a fine fase (make registro-togli)"
   elif [ -s "$base.out" ]; then
     trovate=$((trovate + $(wc -l <"$base.out")))
     echo "  RIMASTO  $nome$dove:"

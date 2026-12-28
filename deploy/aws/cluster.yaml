@@ -1,6 +1,6 @@
-# Cluster EKS della prova su AWS (ambiente B, milestone M3b).
+# Cluster EKS dell'ambiente AWS (ambiente B): prova di M3b e sessioni di M6.
 # Creazione:    eksctl create cluster -f deploy/aws/cluster.yaml          (da qui in poi si paga a ore)
-# Distruzione:  eksctl delete cluster -f deploy/aws/cluster.yaml --wait   (prima si tolgono Ingress e volumi: README.md)
+# Distruzione:  eksctl delete cluster -f deploy/aws/cluster.yaml --wait   (prima si tolgono ALB e dischi: make spegni, README.md)
 # Prova a vuoto, non crea nulla:  eksctl create cluster -f deploy/aws/cluster.yaml --dry-run
 #
 # Le scelte sono in D0009 (strumenti e regione per AWS), con l'aggiornamento del 28/12/2026.
@@ -19,8 +19,8 @@ metadata:
   tags:
     progetto: kintsugi
 
-# Due zone, il minimo richiesto da EKS e dall'ALB.
-availabilityZones: ["eu-north-1a", "eu-north-1b"]
+# Tre zone: una copia dell'API per zona (capitolo «Deployment», report/piano-sessioni-aws.md).
+availabilityZones: ["eu-north-1a", "eu-north-1b", "eu-north-1c"]
 
 vpc:
   nat:
@@ -28,16 +28,59 @@ vpc:
     # pubbliche ed escono su Internet con il proprio indirizzo; da fuori i loro gruppi di sicurezza non aprono porte.
     gateway: Disable
 
+# Un gruppo per macchina, così la zona di ognuna è decisa qui e non da AWS.
+# - `kintsugi/ruolo` è la stessa etichetta del cluster locale (D0006): i manifest la usano per scegliere il nodo.
+# - Il piano gratuito rifiuta la famiglia m5. m7i-flex ha le stesse 2 vCPU e 8 GiB, ma non garantisce la CPU piena in modo
+#   continuo: ogni run registra la CPU dei nodi (D0009, report/piano-sessioni-aws.md).
+# - `privateNetworking: false` è obbligatorio senza NAT gateway: in una sottorete privata i nodi non raggiungerebbero EKS.
 managedNodeGroups:
-  - name: nodi
-    # Il piano gratuito rifiuta la famiglia m5 di D0009. Questa ha le stesse 2 vCPU e 8 GiB, ma non garantisce la CPU
-    # piena in modo continuo: va bene per la prova, non è la scelta per le misure.
+  # Database, broker e Prometheus: i dischi EBS restano in questa zona.
+  - name: dati
     instanceType: m7i-flex.large
-    desiredCapacity: 2
-    minSize: 2
-    maxSize: 2
-    availabilityZones: ["eu-north-1a", "eu-north-1b"]
-    # Obbligatorio senza NAT gateway: in una sottorete privata i nodi non raggiungerebbero EKS.
+    desiredCapacity: 1
+    minSize: 1
+    maxSize: 1
+    availabilityZones: ["eu-north-1a"]
+    labels: { kintsugi/ruolo: dati }
+    privateNetworking: false
+    volumeType: gp3
+    volumeSize: 20
+    tags:
+      progetto: kintsugi
+  - name: calcolo-b
+    instanceType: m7i-flex.large
+    desiredCapacity: 1
+    minSize: 1
+    maxSize: 1
+    availabilityZones: ["eu-north-1b"]
+    labels: { kintsugi/ruolo: calcolo }
+    privateNetworking: false
+    volumeType: gp3
+    volumeSize: 20
+    tags:
+      progetto: kintsugi
+  - name: calcolo-c
+    instanceType: m7i-flex.large
+    desiredCapacity: 1
+    minSize: 1
+    maxSize: 1
+    availabilityZones: ["eu-north-1c"]
+    labels: { kintsugi/ruolo: calcolo }
+    privateNetworking: false
+    volumeType: gp3
+    volumeSize: 20
+    tags:
+      progetto: kintsugi
+  # Solo il generatore di carico: il «taint» tiene fuori gli altri pod.
+  - name: jmeter
+    instanceType: m7i-flex.large
+    desiredCapacity: 1
+    minSize: 1
+    maxSize: 1
+    availabilityZones: ["eu-north-1a"]
+    labels: { kintsugi/ruolo: jmeter }
+    taints:
+      - { key: kintsugi/ruolo, value: jmeter, effect: NoSchedule }
     privateNetworking: false
     volumeType: gp3
     volumeSize: 20
@@ -53,6 +96,18 @@ iam:
       roleName: kintsugi-prova-alb
       wellKnownPolicies:
         awsLoadBalancerController: true
+      tags:
+        progetto: kintsugi
+    # Chi fa i run legge dall'ALB lo stato di ogni copia dell'API (#204). Solo lettura.
+    - namespace: strumenti
+      serviceAccountName: jmeter
+      roleName: kintsugi-prova-jmeter
+      permissionPolicy:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action: ["elasticloadbalancing:DescribeTargetHealth"]
+            Resource: "*"
       tags:
         progetto: kintsugi
 

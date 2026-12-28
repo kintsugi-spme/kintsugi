@@ -123,6 +123,8 @@ def criterio_risparmio_energetico(meta: dict | None) -> Esito:
     o `pmset` che non ha risposto) non si sa, e il run non vale."""
     if meta is None:
         return Esito(False, "meta.json non c'è o non si legge: il risparmio energetico non si può controllare")
+    if all(isinstance(meta.get(k), dict) and meta[k].get("piattaforma") == "aws" for k in ("computer_all_inizio", "computer_a_fine")):
+        return Esito(True, "macchina di AWS: il risparmio energetico del Mac non c'è")
     stati = {}
     for quando, chiave in (("all'inizio", "computer_all_inizio"), ("alla fine", "computer_a_fine")):
         computer = meta.get(chiave)

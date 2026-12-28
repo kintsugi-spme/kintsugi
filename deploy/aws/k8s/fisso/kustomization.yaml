@@ -1,0 +1,9 @@
+# Quello che resta acceso per tutta la sessione, mentre le versioni dell'app cambiano: i dischi e l'ingresso (#203).
+# Non porta l'etichetta app.kubernetes.io/part-of=kintsugi, altrimenti `make togli` cancellerebbe l'ALB a ogni cambio di
+# versione, e ogni volta servirebbero alcuni minuti per riaverlo.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - dischi.yaml
+  - ingresso.yaml

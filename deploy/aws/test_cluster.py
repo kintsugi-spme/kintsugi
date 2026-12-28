@@ -12,6 +12,7 @@ import yaml
 
 AWS = Path(__file__).resolve().parent
 KIND = AWS.parent / "k8s" / "kind-cluster.yaml"
+PARAMETRI = yaml.safe_load((AWS.parents[1] / "config" / "parametri.yaml").read_text(encoding="utf-8"))
 CLUSTER = yaml.safe_load((AWS / "cluster.yaml").read_text(encoding="utf-8"))
 ETICHETTA = {"progetto": "kintsugi"}
 
@@ -41,6 +42,17 @@ def test_nodi_fissi_e_non_burstable():
         assert set(gruppo["availabilityZones"]) <= set(CLUSTER["availabilityZones"])
 
 
+def test_un_nodo_per_zona_piu_la_macchina_di_jmeter():
+    gruppi = {g["name"]: g for g in CLUSTER["managedNodeGroups"]}
+    jmeter = gruppi.pop("jmeter")
+    assert sum(g["desiredCapacity"] for g in gruppi.values()) == PARAMETRI["aws"]["aws_nodi"]
+    assert len({g["availabilityZones"][0] for g in gruppi.values()}) == PARAMETRI["aws"]["aws_nodi"]
+    # Database, broker e Prometheus stanno sull'unico nodo `dati`: i loro dischi non cambiano zona.
+    assert sorted(g["labels"]["kintsugi/ruolo"] for g in gruppi.values()) == ["calcolo", "calcolo", "dati"]
+    assert jmeter["taints"][0]["effect"] == "NoSchedule"
+    assert {g["instanceType"] for g in CLUSTER["managedNodeGroups"]} == {"m7i-flex.large"}
+
+
 def test_senza_nat_i_nodi_stanno_nelle_sottoreti_pubbliche():
     assert CLUSTER["vpc"]["nat"]["gateway"] == "Disable"
     assert all(g["privateNetworking"] is False for g in CLUSTER["managedNodeGroups"])
@@ -52,7 +64,7 @@ def test_etichetta_comune():
     # I dischi li crea il driver, il bilanciatore il controller: non ereditano l'etichetta del cluster.
     dischi = json.loads(componente("aws-ebs-csi-driver")["configurationValues"])
     assert dischi["controller"]["extraVolumeTags"] == ETICHETTA
-    assert "--set defaultTags.progetto=kintsugi" in (AWS / "README.md").read_text(encoding="utf-8")
+    assert "--set defaultTags.progetto=kintsugi" in (AWS / "Makefile").read_text(encoding="utf-8")
 
 
 def test_componenti_con_versione_e_permessi():
@@ -67,6 +79,7 @@ def test_componenti_con_versione_e_permessi():
 
 def test_nessuna_credenziale_nella_cartella():
     chiave = re.compile(r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b|aws_secret_access_key\s*=|\b\d{12}\b")
-    for f in AWS.iterdir():
-        if f.is_file():
+    for f in AWS.rglob("*"):
+        # .locale non si versiona: ha l'indirizzo delle immagini e i permessi del cluster.
+        if f.is_file() and not {".locale", "__pycache__"} & set(f.relative_to(AWS).parts):
             assert not chiave.search(f.read_text(encoding="utf-8")), f.name

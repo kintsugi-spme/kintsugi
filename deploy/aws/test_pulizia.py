@@ -41,9 +41,11 @@ class Account:
     def fallisce(self, comando, errore, regione=QUI):
         (self.cartella / f"{comando} {regione}.err").write_text(errore + "\n")
 
-    def pulizia(self):
+    def pulizia(self, **altro):
         ambiente = {**os.environ, "PATH": f"{self.cartella}:{os.environ['PATH']}", "FINTA": str(self.cartella)}
-        ambiente.pop("REGIONE", None)
+        for nome in ("REGIONE", "TIENI_IMMAGINI"):
+            ambiente.pop(nome, None)
+        ambiente |= altro
         r = subprocess.run(["bash", str(SCRIPT)], capture_output=True, text=True, env=ambiente, timeout=60)
         return r.returncode, r.stdout + r.stderr
 
@@ -127,5 +129,20 @@ def test_senza_accesso_o_senza_elenco_delle_regioni_si_ferma(account, comando, r
 def test_solo_comandi_di_lettura(account):
     account.pulizia()
     chiamate = (account.cartella / "chiamate").read_text().splitlines()
-    assert len(chiamate) == 15   # accesso, regioni, 11 nella nostra regione, 2 nell'altra
+    assert len(chiamate) == 16   # accesso, regioni, 12 nella nostra regione, 2 nell'altra
     assert all(re.match(r"\S+ (describe|list|get)-", c) for c in chiamate)
+
+
+def test_le_immagini_contano_salvo_quando_si_tengono_tra_le_sessioni(account):
+    account.risponde("ecr describe-repositories", "kintsugi/app", "kintsugi/jmeter")
+    codice, testo = account.pulizia()
+    assert codice == 1 and "kintsugi/app" in testo
+    codice, testo = account.pulizia(TIENI_IMMAGINI="si")
+    assert codice == 0 and "tenuto" in testo and "2, da togliere a fine fase" in testo
+
+
+def test_tenere_le_immagini_non_nasconde_il_resto(account):
+    account.risponde("ecr describe-repositories", "kintsugi/app")
+    account.risponde("ec2 describe-volumes", "vol-1\t8\tavailable")
+    codice, testo = account.pulizia(TIENI_IMMAGINI="si")
+    assert codice == 1 and "vol-1" in testo

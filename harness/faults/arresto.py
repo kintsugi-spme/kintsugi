@@ -164,8 +164,11 @@ class ShellNelNodo:
     """Una shell aperta in anticipo nel container di un nodo di kind, a cui si mandano comandi."""
 
     def __init__(self, nodo: str):
+        self._apri(["docker", "exec", "-i", nodo, "sh"])
+
+    def _apri(self, argomenti: list[str]) -> None:
         self._processo = subprocess.Popen(
-            ["docker", "exec", "-i", nodo, "sh"],
+            argomenti,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1,
             # In una sessione sua: il Ctrl-C del terminale non la chiude (latenza.py la usa per togliere il guasto).
             start_new_session=True)
@@ -190,12 +193,35 @@ class ShellNelNodo:
             self._processo.wait()
 
 
+class ShellNelPod(ShellNelNodo):
+    """La stessa shell su un cluster i cui nodi non sono container (AWS, #204): si apre nel pod `nodo` di quel nodo
+    (deploy/aws/k8s/strumenti/nodo.yaml), che vede i processi del nodo. Lì non c'è `crictl`: il PID si cerca in /proc."""
+
+    def __init__(self, nodo: str, contesto: str):
+        base = ["kubectl", "--context", contesto, "-n", "strumenti"]
+        pod = subprocess.run([*base, "get", "pods", "-l", "app=nodo", "--field-selector",
+                              f"spec.nodeName={nodo},status.phase=Running", "-o", "jsonpath={.items[*].metadata.name}"],
+                             check=True, capture_output=True, text=True, timeout=30).stdout.split()
+        if len(pod) != 1:
+            raise ErroreGuasto(f"sul nodo {nodo} serve un pod `nodo` acceso, ce ne sono {len(pod)}: make componenti (deploy/aws)")
+        self._apri([*base, "exec", "-i", pod[0], "--", "sh"])
+
+    @staticmethod
+    def comando_pid(container_id: str) -> str:
+        """Tra i processi del container (dal cgroup), quello che dentro il container ha il PID 1 (ultimo campo di NSpid)."""
+        return (f"echo \"$(for f in $(grep -ls {container_id} /proc/[0-9]*/cgroup); do p=${{f%/cgroup}}; "
+                "[ \"$(sed -n 's/^NSpid:.*[[:space:]]//p' $p/status 2>/dev/null)\" = 1 ] && echo ${p#/proc/}; done | head -1)\"")
+
+
+def comando_pid_crictl(container_id: str) -> str:
+    # `echo "$(…)"` stampa sempre una riga, anche se crictl non stampa nulla: la shell non resta in attesa.
+    return (f"echo \"$(crictl inspect --output go-template --template '{{{{.info.pid}}}}' {container_id}"
+            " 2>/dev/null)\"")
+
+
 def pid_nel_nodo(shell, container_id: str) -> int:
     """Il PID del processo principale del container, visto dal nodo (non 1 come dentro il container)."""
-    # `echo "$(…)"` stampa sempre una riga, anche se crictl non stampa nulla: la shell non resta in attesa.
-    risposta = shell.comando(
-        f"echo \"$(crictl inspect --output go-template --template '{{{{.info.pid}}}}' {container_id}"
-        " 2>/dev/null)\"")
+    risposta = shell.comando(getattr(shell, "comando_pid", comando_pid_crictl)(container_id))
     pid = int(risposta) if risposta.isdigit() else 0
     if pid <= 1:
         raise ErroreGuasto(f"PID del container {container_id[:12]} non trovato nel nodo ({risposta!r})")
@@ -447,6 +473,8 @@ def main() -> None:
                         help="; ".join(f"{g.nome}: {g.descrizione}" for g in GUASTI.values()))
     parser.add_argument("--pod", default=None, help="nome del pod da colpire (predefinito: il primo; non con F2)")
     parser.add_argument("--contesto", default="kind-kintsugi", help="contesto di kubectl")
+    parser.add_argument("--shell", choices=["docker", "pod"], default="docker",
+                        help="come si arriva al nodo: docker exec (kind) o il pod `nodo` (AWS, deploy/aws)")
     parser.add_argument("--alle", default=None,
                         help="istante del guasto (ISO 8601, con il fuso orario: senza si esce con un errore; orologio del computer): si prepara tutto "
                              "e il segnale parte a quell'istante; senza, parte subito")
@@ -461,6 +489,9 @@ def main() -> None:
         return subprocess.run(["kubectl", "--context", argomenti.contesto, *parametri],
                               check=True, capture_output=True, text=True).stdout
 
+    def apri_shell(nodo: str) -> ShellNelNodo:
+        return ShellNelNodo(nodo) if argomenti.shell == "docker" else ShellNelPod(nodo, argomenti.contesto)
+
     file = argomenti.cartella / "guasto.json"
 
     def scrivi(dati: dict) -> None:
@@ -469,7 +500,7 @@ def main() -> None:
 
     try:
         alle = istante_con_fuso(argomenti.alle) if argomenti.alle else None
-        risultato = provoca(kubectl, ShellNelNodo, guasto, argomenti.pod, argomenti.attesa, scrivi, alle=alle)
+        risultato = provoca(kubectl, apri_shell, guasto, argomenti.pod, argomenti.attesa, scrivi, alle=alle)
     except FileNotFoundError as errore:
         sys.exit(f"errore: programma non trovato: {errore.filename} (servono docker e kubectl)")
     except (ErroreGuasto, subprocess.CalledProcessError, subprocess.TimeoutExpired) as errore:

@@ -21,6 +21,9 @@ jmeter.log
 *.pem
 kubeconfig*
 
+# AWS: indirizzo delle immagini e kubeconfig, contengono l'identificativo dell'account (deploy/aws/Makefile)
+deploy/aws/.locale/
+
 # LaTeX
 docs/*.pdf
 docs/**/*.aux

@@ -1,0 +1,9 @@
+# V2 su AWS: quella di deploy/k8s più le differenze di comune/. Si accende con `make v2` da deploy/aws.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../../k8s/overlays/v2
+
+components:
+  - ../comune

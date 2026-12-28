@@ -1,0 +1,91 @@
+# Cosa può fare la macchina di JMeter nel cluster: accendere, riavviare e togliere V2 e V3 nel namespace dell'app, leggere le
+# misure e i nodi, aprire una shell nei pod `nodo`. Solo i tipi di risorsa che i run usano: niente Secret, niente permessi.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: kintsugi-jmeter-app
+rules:
+  - apiGroups: [""]
+    resources: [pods, services, configmaps, persistentvolumeclaims]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [apps]
+    resources: [deployments, deployments/scale, replicasets]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [""]
+    resources: [pods/exec]
+    verbs: [get, create]
+  - apiGroups: [""]
+    resources: [services/proxy]  # il reset controlla Toxiproxy
+    verbs: [get]
+  - apiGroups: ["", apps, discovery.k8s.io, events.k8s.io]
+    resources: [pods/log, events, endpointslices]
+    verbs: [get, list, watch]
+  - apiGroups: [networking.k8s.io, elbv2.k8s.aws]
+    resources: [ingresses, targetgroupbindings]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: kintsugi-jmeter-app
+  namespace: default
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: kintsugi-jmeter-app }
+subjects:
+  - { kind: ServiceAccount, name: jmeter, namespace: strumenti }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: kintsugi-jmeter-misure
+rules:
+  - apiGroups: [""]
+    resources: [pods, services, services/proxy]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: kintsugi-jmeter-misure
+  namespace: osservabilita
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: kintsugi-jmeter-misure }
+subjects:
+  - { kind: ServiceAccount, name: jmeter, namespace: strumenti }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: kintsugi-jmeter-nodi
+rules:
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: kintsugi-jmeter-nodi
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: kintsugi-jmeter-nodi }
+subjects:
+  - { kind: ServiceAccount, name: jmeter, namespace: strumenti }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: jmeter-shell-nei-nodi
+  namespace: strumenti
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list]
+  - apiGroups: [""]
+    resources: [pods/exec]
+    verbs: [get, create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: jmeter-shell-nei-nodi
+  namespace: strumenti
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: jmeter-shell-nei-nodi }
+subjects:
+  - { kind: ServiceAccount, name: jmeter, namespace: strumenti }

@@ -1,0 +1,42 @@
+# L'ingresso su AWS: un ALB davanti alle copie dell'API, al posto della porta 8080 del computer.
+# Il Service è diverso da `api` di deploy/k8s, che sparisce e torna a ogni cambio di versione: questo resta, e con lui l'ALB.
+apiVersion: v1
+kind: Service
+metadata:
+  name: api-ingresso
+spec:
+  selector:
+    app: api
+  ports:
+    - port: 8000
+      targetPort: 8000
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: api
+  annotations:
+    # Un nome fisso: `make prepara` aspetta che l'ALB sia attivo cercandolo così.
+    alb.ingress.kubernetes.io/load-balancer-name: kintsugi
+    # Interno: si raggiunge solo dalla rete del cluster, dove sta JMeter.
+    alb.ingress.kubernetes.io/scheme: internal
+    # Le destinazioni sono i pod e non i nodi: serve al pod readiness gate.
+    alb.ingress.kubernetes.io/target-type: ip
+    # I controlli di salute (sezione `aws` di config/parametri.yaml; test_manifest.py controlla che coincidano).
+    alb.ingress.kubernetes.io/healthcheck-path: /readyz
+    alb.ingress.kubernetes.io/healthcheck-interval-seconds: "15"
+    alb.ingress.kubernetes.io/healthcheck-timeout-seconds: "5"
+    alb.ingress.kubernetes.io/unhealthy-threshold-count: "2"
+    alb.ingress.kubernetes.io/healthy-threshold-count: "2"
+spec:
+  ingressClassName: alb
+  rules:
+    - http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: api-ingresso
+                port:
+                  number: 8000

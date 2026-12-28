@@ -42,6 +42,15 @@ ricrea con `make`. Ogni run lo fa harness/run/run.py, con il suo reset e i suoi 
 Un run di controllo non valido ferma il blocco: l'ambiente non è quello degli altri blocchi. A fine blocco si
 aggiorna `data/<ambiente>/risultati.csv` con analysis/risultati.py.
 
+**Su AWS** (`--piattaforma aws`, #204; report/piano-sessioni-aws.md) si lancia dalla macchina di JMeter e cambiano il
+piano e la fine del blocco, che lì si chiama sessione. Il piano è la sezione `aws` di config/parametri.yaml: a giri, con
+le configurazioni in ordine casuale dentro ogni giro. Una sessione fa i primi `--giri` giri ancora in coda (di suo
+`aws.aws_giri_per_sessione`); un run da ripetere torna in fondo ai giri della sessione; con `--ore` un giro nuovo comincia
+solo se resta il tempo per finirlo.
+
+    python harness/campagna/campagna.py --piattaforma aws --ambiente aws --ore 4.5
+    python harness/campagna/campagna.py --piattaforma aws --ambiente aws-prova --giri 1     la prova generale
+
 run.py fa tutte le versioni, V1-V5, e V3 con 1 e 10 worker fissi (`--worker`, #130): la versione resta V3, accesa
 con `make v3`, e i worker li porta al numero giusto il reset di ogni run. F7 si fa con due configurazioni delle sonde
 (D0007, #161): per le standard la versione si accende con `make v2-sonde-standard`, e al primo run dopo che vuole le
@@ -150,6 +159,26 @@ def mescola(piano: list[RunDelPiano], seme: int) -> list[int]:
     return ordine
 
 
+def costruisci_piano_aws(aws: dict) -> list[RunDelPiano]:
+    """I run delle sessioni AWS: ogni configurazione una volta per giro. La ripetizione è il giro."""
+    piano = []
+    for configurazione in aws["configurazioni"]:
+        versione, carico, guasto, variante = leggi_configurazione(configurazione)
+        for giro in range(1, int(aws["aws_giri"]) + 1):
+            piano.append(RunDelPiano(len(piano) + 1, "AWS", configurazione, giro, versione, carico, guasto, variante))
+    return piano
+
+
+def mescola_a_giri(piano: list[RunDelPiano], seme: int) -> list[int]:
+    """Un giro dopo l'altro, in ordine casuale dentro ogni giro: una sessione interrotta lascia giri interi."""
+    caso, ordine = random.Random(seme), []
+    for giro in sorted({r.ripetizione for r in piano}):
+        del_giro = [r.n for r in piano if r.ripetizione == giro]
+        caso.shuffle(del_giro)
+        ordine += del_giro
+    return ordine
+
+
 def run_di_controllo(configurazione: str) -> RunDelPiano:
     versione, carico, guasto, variante = leggi_configurazione(configurazione)
     return RunDelPiano(0, "run di controllo", configurazione, 0, versione, carico, guasto, variante)
@@ -244,8 +273,24 @@ class Esecutore:
 class Campagna:
     def __init__(self, percorso: Path, parametri: dict, esecutore: Esecutore):
         self.percorso, self.parametri, self.e = percorso, parametri, esecutore
-        self.piano = {r.n: r for r in costruisci_piano(parametri["matrice"])}
+        self.piano = {r.n: r for r in self.costruisci()}
         self.stato: dict = {}
+
+    # --- quello che cambia su AWS (CampagnaAWS) -------------------------------------------------------------------
+    def costruisci(self) -> list[RunDelPiano]:
+        return costruisci_piano(self.parametri["matrice"])
+
+    def mescola(self, seme: int) -> list[int]:
+        return mescola(list(self.piano.values()), seme)
+
+    def perche_finire(self, inizio: float, durata_s: float) -> str | None:
+        """Guardato prima di ogni run della coda: il motivo per cui il blocco finisce qui, o None."""
+        if self.e.orologio() - inizio >= durata_s:
+            return f"blocco finito: passate {durata_s / 3600:g} ore, {len(self.stato['coda'])} run in coda"
+        return None
+
+    def rimetti_in_coda(self) -> None:
+        self.stato["coda"].append(self.stato["coda"].pop(0))  # in fondo alla coda (D0025)
 
     # --- il file della campagna ---------------------------------------------------------------------------------
     def crea(self, seme: int, commit: dict | None = None) -> None:
@@ -253,7 +298,7 @@ class Campagna:
             raise ErroreCampagna(f"{self.percorso} c'è già: una campagna si crea una volta sola (il seme è quello salvato)")
         self.stato = {"seme": seme, "creata": come_testo(self.e.orologio()), "commit": commit or {},
                       "run_totali": len(self.piano), "piano": [asdict(r) for r in self.piano.values()],
-                      "coda": mescola(list(self.piano.values()), seme), "eseguiti": [], "blocchi": []}
+                      "coda": self.mescola(seme), "eseguiti": [], "blocchi": []}
         self.salva()
 
     def apri(self) -> None:
@@ -335,8 +380,9 @@ class Campagna:
             raise ErroreCampagna(f"il run di controllo {esito.run_id} non vale ({esito.stato}: {esito.motivo}): l'ambiente "
                                  "non è quello degli altri blocchi, va guardato prima di continuare")
         while self.stato["coda"]:
-            if self.e.orologio() - inizio >= durata_s:
-                return f"blocco finito: passate {durata_s / 3600:g} ore, {len(self.stato['coda'])} run in coda"
+            finito = self.perche_finire(inizio, durata_s)
+            if finito is not None:
+                return finito
             r = self.piano[self.stato["coda"][0]]
             motivo = perche_non_si_lancia(r, self.parametri)
             if motivo is not None:
@@ -355,7 +401,7 @@ class Campagna:
                     raise ErroreCampagna(f"il run n. {r.n} («{r.configurazione}», ripetizione {r.ripetizione}) non vale "
                                          f"da {self.tentativi(r.n)} tentativi, l'ultimo {esito.run_id} ({esito.stato}: "
                                          f"{esito.motivo}): qualcosa non va nell'ambiente")
-                self.stato["coda"].append(self.stato["coda"].pop(0))  # in fondo alla coda (D0025)
+                self.rimetti_in_coda()
             else:
                 raise ErroreCampagna(f"il run {esito.run_id} va esaminato ({esito.stato}, codice {esito.codice}: "
                                      f"{esito.motivo}); resta il primo della coda")
@@ -363,9 +409,55 @@ class Campagna:
         return "campagna finita: la coda è vuota"
 
 
+class CampagnaAWS(Campagna):
+    """Una sessione su AWS: i primi `giri` giri ancora in coda, più il run di controllo."""
+
+    STIMA_GIRO_S = 47 * 60  # 39,4 minuti in locale più 1 minuto a run (report/piano-sessioni-aws.md); poi conta il più lungo fatto
+
+    def __init__(self, percorso: Path, parametri: dict, esecutore: Esecutore, giri: int | None = None, ore: float | None = None):
+        super().__init__(percorso, parametri, esecutore)
+        self.quanti = giri or int(parametri["aws"]["aws_giri_per_sessione"])
+        self.ore = ore
+        self.giri: list[int] = []  # quelli di questa sessione
+        self.cominciati: dict[int, float] = {}  # giro -> quando è cominciato
+
+    def costruisci(self) -> list[RunDelPiano]:
+        return costruisci_piano_aws(self.parametri["aws"])
+
+    def mescola(self, seme: int) -> list[int]:
+        return mescola_a_giri(list(self.piano.values()), seme)
+
+    def giro(self, n: int) -> int:
+        return self.piano[n].ripetizione
+
+    def corpo_del_blocco(self, *argomenti) -> str:
+        self.giri = sorted({self.giro(n) for n in self.stato["coda"]})[:self.quanti]
+        self.cominciati = {}
+        return super().corpo_del_blocco(*argomenti)
+
+    def perche_finire(self, inizio: float, durata_s: float) -> str | None:
+        giro, ora, restano = self.giro(self.stato["coda"][0]), self.e.orologio(), len(self.stato["coda"])
+        if giro not in self.giri:
+            return f"sessione finita: fatti i giri {', '.join(map(str, self.giri))}, {restano} run in coda"
+        if giro not in self.cominciati:
+            inizi = [*self.cominciati.values(), ora]
+            giro_s = max((b - a for a, b in zip(inizi, inizi[1:])), default=self.STIMA_GIRO_S)
+            if self.ore is not None and ora - inizio + giro_s > self.ore * 3600:
+                return (f"sessione finita: non resta il tempo per il giro {giro} (ne servono circa {giro_s / 60:.0f} minuti), "
+                        f"{restano} run in coda")
+            self.cominciati[giro] = ora
+        return None
+
+    def rimetti_in_coda(self) -> None:
+        """In fondo ai giri di questa sessione, prima di quelli della prossima."""
+        n = self.stato["coda"].pop(0)
+        self.stato["coda"].insert(sum(1 for m in self.stato["coda"] if self.giro(m) in self.giri), n)
+
+
 class EsecutoreReale(Esecutore):
-    def __init__(self, parametri: dict, ambiente: str):
-        self.parametri, self.ambiente = parametri, ambiente
+    def __init__(self, parametri: dict, ambiente: str, piattaforma: str = "locale"):
+        self.parametri, self.ambiente, self.piattaforma = parametri, ambiente, piattaforma
+        self.deploy = RADICE / "deploy" / ("aws" if piattaforma == "aws" else "k8s")
         self.cartella_dati = RADICE / "data" / ambiente
 
     def orologio(self) -> float:
@@ -373,7 +465,7 @@ class EsecutoreReale(Esecutore):
 
     def accendi(self, versione: str) -> None:
         print(f"campagna: ricreo {versione} (make {versione.lower()})", flush=True)
-        r = subprocess.run(["make", "-C", str(RADICE / "deploy" / "k8s"), versione.lower(), f"PYTHON={sys.executable}"])
+        r = subprocess.run(["make", "-C", str(self.deploy), versione.lower(), f"PYTHON={sys.executable}"])
         if r.returncode != 0:
             raise ErroreCampagna(f"make {versione.lower()} è uscito con codice {r.returncode}")
 
@@ -383,7 +475,8 @@ class EsecutoreReale(Esecutore):
         prima = set(self.cartella_dati.iterdir()) if self.cartella_dati.is_dir() else set()
         print(f"campagna: run n. {r.n} «{r.configurazione}», ripetizione {r.ripetizione}", flush=True)
         codice = subprocess.run([sys.executable, str(RADICE / "harness" / "run" / "run.py"),
-                                 *argomenti_di_run(r, self.parametri, self.ambiente)]).returncode
+                                 *argomenti_di_run(r, self.parametri, self.ambiente),
+                                 *(["--piattaforma", "aws"] if self.piattaforma == "aws" else [])]).returncode
         nuove = sorted(c for c in (set(self.cartella_dati.iterdir()) if self.cartella_dati.is_dir() else set()) - prima
                        if c.is_dir() and c.name.endswith(piano.id))
         if not nuove:
@@ -412,7 +505,8 @@ def leggi_parametri() -> dict:
         return yaml.safe_load(f)
 
 
-def stampa_piano(piano: dict[int, RunDelPiano], ordine: list[int], parametri: dict, seme: int, fatti: set[int]) -> None:
+def stampa_piano(piano: dict[int, RunDelPiano], ordine: list[int], parametri: dict, seme: int, fatti: set[int],
+                 totale: str = "run_totali") -> None:
     print(f"seme {seme}; {len(ordine)} run nell'ordine in cui si faranno (n = posizione nella matrice)")
     print(f"{'pos':>4} {'n':>4}  {'configurazione':<24} {'rip':>3}  note")
     per_motivo: dict[str, int] = {}
@@ -425,8 +519,8 @@ def stampa_piano(piano: dict[int, RunDelPiano], ordine: list[int], parametri: di
         print(f"{posizione:>4} {n:>4}  {r.configurazione:<24} {r.ripetizione:>3}  {nota}")
     sys.path.insert(0, str(RADICE / "docs" / "scripts"))
     import parametri as script_dei_parametri  # quello dei documenti: run_totali si calcola lì (regola 5 di parametri.yaml)
-    atteso = script_dei_parametri.valori()["run_totali"]
-    print(f"\ntotale: {len(piano)} run; run_totali di docs/scripts/parametri.py: {atteso}"
+    atteso = script_dei_parametri.valori()[totale]
+    print(f"\ntotale: {len(piano)} run; {totale} di docs/scripts/parametri.py: {atteso}"
           + ("" if atteso == len(piano) else "  ATTENZIONE: non coincidono"))
     for motivo, quanti in sorted(per_motivo.items()):
         print(f"non ancora lanciabili, {quanti} run: {motivo}")
@@ -437,10 +531,21 @@ def main() -> None:
     parser.add_argument("--piano", action="store_true", help="stampa l'elenco dei run e il totale, senza lanciare nulla")
     parser.add_argument("--seme", type=int, default=None, help="il seme del mescolamento (solo per una campagna nuova)")
     parser.add_argument("--ambiente", default="campagna", help="cartella di data/ (predefinita: campagna)")
+    parser.add_argument("--piattaforma", choices=["locale", "aws"], default="locale",
+                        help="aws: i run di report/piano-sessioni-aws.md, dalla macchina di JMeter")
+    parser.add_argument("--giri", type=int, default=None, help="solo aws: giri della sessione (predefinito: aws.aws_giri_per_sessione)")
+    parser.add_argument("--ore", type=float, default=None, help="solo aws: ore a disposizione per i run della sessione")
     a = parser.parse_args()
+    aws = a.piattaforma == "aws"
+    if not aws and (a.giri is not None or a.ore is not None):
+        parser.error("--giri e --ore valgono solo con --piattaforma aws")
+    if aws and a.ambiente == "campagna":
+        parser.error("con --piattaforma aws serve --ambiente (aws, aws-prova): data/campagna è la campagna locale")
     parametri = leggi_parametri()
     percorso = RADICE / "data" / a.ambiente / "campagna.json"
-    campagna = Campagna(percorso, parametri, EsecutoreReale(parametri, a.ambiente))
+    esecutore = EsecutoreReale(parametri, a.ambiente, a.piattaforma)
+    campagna = CampagnaAWS(percorso, parametri, esecutore, a.giri, a.ore) if aws else Campagna(percorso, parametri, esecutore)
+    totale = "aws_run_totali" if aws else "run_totali"
     try:
         if percorso.exists():
             campagna.apri()
@@ -449,10 +554,10 @@ def main() -> None:
         if a.piano:
             if campagna.stato:
                 fatti = campagna.fatti()
-                stampa_piano(campagna.piano, [*fatti, *campagna.stato["coda"]], parametri, campagna.stato["seme"], set(fatti))
+                stampa_piano(campagna.piano, [*fatti, *campagna.stato["coda"]], parametri, campagna.stato["seme"], set(fatti), totale)
             else:
                 seme = a.seme if a.seme is not None else secrets.randbelow(2**32)
-                stampa_piano(campagna.piano, mescola(list(campagna.piano.values()), seme), parametri, seme, set())
+                stampa_piano(campagna.piano, campagna.mescola(seme), parametri, seme, set(), totale)
                 print(f"\ncampagna non ancora creata ({percorso}): il primo blocco la crea con il seme dato con --seme, o uno nuovo")
             return
         commit = modulo_run.info_commit()
