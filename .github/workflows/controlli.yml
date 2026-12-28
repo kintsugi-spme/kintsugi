@@ -164,7 +164,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version-file: .python-version
-      - run: pip install pyyaml
+      - run: pip install pyyaml pytest
       # I file generati (parametri.env, prometheus.yml, sorgente.yml) non stanno nel repository: senza di loro gli overlay non si compongono.
       - name: Genera i file che i manifest leggono da config/parametri.yaml
         run: python deploy/k8s/parametri.py
@@ -176,6 +176,9 @@ jobs:
             echo "== $cartella"
             kubectl kustomize "$cartella" > /dev/null
           done
+      # Senza account: le prove complete (`eksctl create cluster --dry-run`, lo script di pulizia) chiedono le credenziali di AWS.
+      - name: Prove dei file per AWS (deploy/aws)
+        run: pytest -q deploy/aws
 
   pdf:
     name: I PDF compilano
