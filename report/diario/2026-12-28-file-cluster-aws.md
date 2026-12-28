@@ -1,6 +1,6 @@
 # 2026-12-28 — File del cluster AWS: cosa permette l'account e quali scelte cambiano
 
-**Chi:** Gianmarco · **Fase:** F6 · **Durata:** 1 h · **Issue:** #109 · **PR:** da aprire
+**Chi:** Gianmarco · **Fase:** F6 · **Durata:** 1 h · **Issue:** #109 · **PR:** #200
 
 ## Cosa e perché
 
