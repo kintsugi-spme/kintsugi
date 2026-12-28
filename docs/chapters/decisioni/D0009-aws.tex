@@ -14,4 +14,14 @@ Una parte degli esperimenti si ripete su AWS per rispondere a RQ6 (capitolo~\ref
 \conseguenze
 I due ambienti usano la stessa versione di Kubernetes e le sessioni usano sempre la stessa regione e gli stessi tipi di istanza. Un cluster EKS in supporto standard costa 0,10~USD l'ora, più nodi, dischi e indirizzi pubblici. Da verificare nella prova di M3b: il prezzo della regione, il NAT gateway che \texttt{eksctl} crea per impostazione predefinita e che costa a ore (si può disattivare), e i componenti aggiuntivi necessari per usare l'ALB e i dischi EBS (AWS Load Balancer Controller e driver EBS). Se regione o tipo di istanza cambiassero, le misure già fatte su AWS vanno ripetute.
 
+\textbf{Aggiornamento del 28/12/2026 (issue \#109).} L'account aperto per la prova pone due limiti che questa decisione non prevedeva, e il file del cluster (\texttt{deploy/aws/cluster.yaml}) fissa ciò che era rimasto aperto.
+\begin{itemize}
+  \item \textbf{Regione: Stoccolma} (\texttt{eu-north-1}) invece dell'Irlanda. L'account è legato a questa regione e non la può cambiare. Ha tre zone di disponibilità ed EKS offre la versione 1.37; i prezzi di listino sono poco più bassi. Su AWS non c'erano misure, quindi non se ne ripete nessuna.
+  \item \textbf{Istanze della prova:} due \texttt{m7i-flex.large} (2~vCPU, 8~GiB) in due zone. Il piano gratuito rifiuta la famiglia \texttt{m5} (provato il 28/12). Le istanze \emph{flex} non garantiscono la CPU piena in modo continuo: vanno bene per creare e distruggere un cluster, non rispettano il criterio delle prestazioni fisse. Il tipo per le sessioni di M6 resta quindi da scegliere dopo la prova, tra le \texttt{m5} con il piano a pagamento e le \emph{flex} dichiarate come limite.
+  \item \textbf{NAT gateway:} disattivato. I nodi stanno in sottoreti pubbliche con un proprio indirizzo e i gruppi di sicurezza non aprono porte verso l'esterno. Si risparmiano circa 0,04~USD l'ora e c'è una risorsa in meno da distruggere.
+  \item \textbf{Componenti aggiuntivi:} il driver EBS è un componente di EKS e sta nel file con i suoi permessi; l'AWS Load Balancer Controller non lo è e si installa con Helm, con i permessi dichiarati nel file. Le versioni sono fissate.
+  \item \textbf{Etichetta comune:} \texttt{progetto=kintsugi} per ritrovare le risorse a fine sessione. Nella prova l'hanno ricevuta macchine, dischi e bilanciatore, non il gruppo di sicurezza e le interfacce di rete che crea EKS: la pulizia finale non si può basare solo su questa.
+\end{itemize}
+Il limite sulle istanze è uno di quelli per cui D0028 prevede di riaprire la decisione sulle sessioni dopo la prova.
+
 \end{decisione}

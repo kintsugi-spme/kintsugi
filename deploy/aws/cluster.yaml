@@ -1,0 +1,78 @@
+# Cluster EKS della prova su AWS (ambiente B, milestone M3b).
+# Creazione:    eksctl create cluster -f deploy/aws/cluster.yaml          (da qui in poi si paga a ore)
+# Distruzione:  eksctl delete cluster -f deploy/aws/cluster.yaml --wait   (prima si tolgono Ingress e volumi: README.md)
+# Prova a vuoto, non crea nulla:  eksctl create cluster -f deploy/aws/cluster.yaml --dry-run
+#
+# Le scelte sono in D0009 (strumenti e regione per AWS), con l'aggiornamento del 28/12/2026.
+
+apiVersion: eksctl.io/v1alpha5
+kind: ClusterConfig
+
+metadata:
+  name: kintsugi-prova
+  # Stoccolma: l'account è legato a questa regione e non si può cambiare.
+  region: eu-north-1
+  # La stessa versione minore del cluster locale (deploy/k8s/kind-cluster.yaml).
+  version: "1.37"
+  # Etichetta comune, per riconoscere le risorse del progetto. I dischi e i bilanciatori creati da Kubernetes non la
+  # ereditano: la ricevono dal driver EBS (sotto) e dal controller dell'ALB (README.md).
+  tags:
+    progetto: kintsugi
+
+# Due zone, il minimo richiesto da EKS e dall'ALB.
+availabilityZones: ["eu-north-1a", "eu-north-1b"]
+
+vpc:
+  nat:
+    # Niente NAT gateway: costa a ore ed è una risorsa in più da distruggere. I nodi stanno nelle sottoreti
+    # pubbliche ed escono su Internet con il proprio indirizzo; da fuori i loro gruppi di sicurezza non aprono porte.
+    gateway: Disable
+
+managedNodeGroups:
+  - name: nodi
+    # Il piano gratuito rifiuta la famiglia m5 di D0009. Questa ha le stesse 2 vCPU e 8 GiB, ma non garantisce la CPU
+    # piena in modo continuo: va bene per la prova, non è la scelta per le misure.
+    instanceType: m7i-flex.large
+    desiredCapacity: 2
+    minSize: 2
+    maxSize: 2
+    availabilityZones: ["eu-north-1a", "eu-north-1b"]
+    # Obbligatorio senza NAT gateway: in una sottorete privata i nodi non raggiungerebbero EKS.
+    privateNetworking: false
+    volumeType: gp3
+    volumeSize: 20
+    tags:
+      progetto: kintsugi
+
+iam:
+  podIdentityAssociations:
+    # Permessi dell'AWS Load Balancer Controller, che crea l'ALB. Il controller non è un componente aggiuntivo di EKS:
+    # si installa con Helm (README.md), con questo nome.
+    - namespace: kube-system
+      serviceAccountName: aws-load-balancer-controller
+      roleName: kintsugi-prova-alb
+      wellKnownPolicies:
+        awsLoadBalancerController: true
+      tags:
+        progetto: kintsugi
+
+# Versioni fissate: sono quelle predefinite di EKS per la 1.37 il 28/12/2026.
+addons:
+  - name: vpc-cni
+    version: v1.23.3-eksbuild.2
+  - name: kube-proxy
+    version: v1.37.0-eksbuild.45
+  - name: coredns
+    version: v1.14.7-eksbuild.42
+  # Consegna ai pod i permessi IAM dichiarati in questo file.
+  - name: eks-pod-identity-agent
+    version: v1.4.1-eksbuild.3
+  # Crea i dischi EBS richiesti dai pod.
+  - name: aws-ebs-csi-driver
+    version: v1.70.0-eksbuild.1
+    podIdentityAssociations:
+      - namespace: kube-system
+        serviceAccountName: ebs-csi-controller-sa
+        roleName: kintsugi-prova-ebs
+        permissionPolicyARNs: ["arn:aws:iam::aws:policy/AmazonEBSCSIDriverPolicyV2"]
+    configurationValues: '{"controller": {"extraVolumeTags": {"progetto": "kintsugi"}}}'
