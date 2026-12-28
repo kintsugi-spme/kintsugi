@@ -470,3 +470,41 @@ def test_v5_se_un_passo_fallisce_lo_scaledobject_si_ricrea_lo_stesso():
 def test_v5_autoscaler_sbagliato_e_segnalato(so, hpa, problema):
     problemi = reset.controlla_autoscaler(so, hpa, V5)
     assert problema in problemi and len(problemi) == (2 if so["spec"]["maxReplicaCount"] == 8 else 1)
+
+
+# --- AWS: una copia dell'API per zona (#204) ---
+
+ZONE = {"items": [{"metadata": {"name": n, "labels": {reset.RUOLO: r, reset.ZONA: z}}}
+                  for n, r, z in (("a", "dati", "zona-a"), ("b", "calcolo", "zona-b"), ("c", "calcolo", "zona-c"))]}
+
+
+def pod_su(app: str, nodo: str, i: int = 0) -> dict:
+    return {"metadata": {"name": f"{app}-{i}", "uid": f"{app}-{i}", "labels": {"app": app}}, "spec": {"nodeName": nodo},
+            "status": {"conditions": [{"type": "Ready", "status": "True"}]}}
+
+
+def controlla_v2(nodi_api: str, **opzioni) -> list[str]:
+    pods = {"items": [*(pod_su("api", n, i) for i, n in enumerate(nodi_api)), pod_su("db", "a"), pod_su("toxiproxy", "a")]}
+    return reset.controlla_pod(pods, ZONE, reset.Versione("v2", 3, 0), set(), **opzioni)
+
+
+def test_su_aws_le_copie_dell_api_stanno_una_per_zona():
+    assert controlla_v2("abc", per_zona=True) == []
+    problemi = controlla_v2("abb", per_zona=True)
+    assert len(problemi) == 1 and "una per zona" in problemi[0]
+
+
+def test_in_locale_la_stessa_disposizione_resta_un_problema():
+    assert len(controlla_v2("abc")) == 1 and "D0006 lo vuole su calcolo" in controlla_v2("abc")[0]
+
+
+def test_su_aws_il_database_resta_sul_nodo_dati():
+    pods = {"items": [*(pod_su("api", n, i) for i, n in enumerate("abc")), pod_su("db", "b"), pod_su("toxiproxy", "a")]}
+    problemi = reset.controlla_pod(pods, ZONE, reset.Versione("v2", 3, 0), set(), per_zona=True)
+    assert len(problemi) == 1 and problemi[0].startswith("db-0")
+
+
+def test_il_reset_da_solo_rifiuta_un_cluster_che_non_e_di_prova(monkeypatch):
+    monkeypatch.setattr(reset.sys, "argv", ["reset.py", "--versione", "v2", "--contesto", "produzione"])
+    with pytest.raises(SystemExit, match="non è un cluster di prova"):
+        reset.main()

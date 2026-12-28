@@ -1,6 +1,6 @@
 # AWS: il cluster delle sessioni
 
-Le stesse V2 e V3 del cluster locale, su EKS (Kubernetes gestito da AWS). Le scelte e i motivi sono in D0009 (strumenti e regione per AWS); quali run si fanno è nel [piano delle sessioni](../../report/piano-sessioni-aws.md).
+Le stesse V2 e V3 del cluster locale, su EKS (Kubernetes gestito da AWS), e i run che le misurano. Le scelte e i motivi sono in D0009 (strumenti e regione per AWS); quali run si fanno è nel [piano delle sessioni](../../report/piano-sessioni-aws.md).
 
 **Acceso costa circa 0,57 USD l'ora** (prezzi di listino, traffico escluso) e consuma i crediti dell'account: si distrugge appena finita la sessione.
 
@@ -13,7 +13,7 @@ Le stesse V2 e V3 del cluster locale, su EKS (Kubernetes gestito da AWS). Le sce
 | Componenti aggiuntivi | driver EBS (nel file), AWS Load Balancer Controller (con Helm) |
 | Etichetta comune | `progetto=kintsugi` |
 
-Il nodo `jmeter` è riservato al generatore di carico (*taint*): non ci va nessun pod dell'applicazione, quindi JMeter non toglierà CPU a quello che misura. Lo usa la #204 (guasti, carico e misure fuori dal Mac).
+Il nodo `jmeter` è riservato al generatore di carico (*taint*): non ci va nessun pod dell'applicazione, quindi JMeter non toglie CPU a quello che misura.
 
 ## Prima di cominciare
 
@@ -33,12 +33,15 @@ Da questa cartella, con il commit già su GitHub e nessuna modifica in sospeso:
 
 | Passo | Comando | Che cosa fa |
 |---|---|---|
-| 1 | `make immagini` | costruisce l'immagine per x86 e la pubblica nel registro dell'account (ECR), con l'impronta fissata |
+| 1 | `make immagini` | costruisce le due immagini per x86 e le pubblica nel registro dell'account (ECR), con l'impronta fissata |
 | 2 | `make accendi CONFERMO=si` | controlla che l'account sia pulito, crea il cluster (circa 20 minuti) e ci mette tutto. **Da qui si paga** |
-| 3 | `make v2` o `make v3` | la versione da zero, come in `deploy/k8s` |
-| 4 | `make spegni` | toglie tutto, distrugge il cluster (circa 15 minuti) e lancia `pulizia.sh` |
+| 3 | `make prova-generale`, poi `make segui` | un run per configurazione in `data/aws-prova`: non sono misure |
+| 4 | `make copia AMBIENTE=aws-prova`, poi `python3 harness/campagna/prova_generale.py data/aws-prova` dalla radice | dice se la prova è passata: se no, la sessione non parte |
+| 5 | `make sessione ORE=4.5`, poi `make segui` | il run di controllo e i giri della sessione in `data/aws` |
+| 6 | `make copia AMBIENTE=aws` | copia i dati sul computer e confronta la somma |
+| 7 | `make spegni` | toglie tutto, distrugge il cluster (circa 15 minuti) e lancia `pulizia.sh` |
 
-Se `accendi` si ferma dopo che il cluster è nato, si riparte da `make prepara`.
+I run partono sulla macchina di JMeter e vanno avanti anche se il computer si scollega. Se `accendi` si ferma dopo che il cluster è nato, si riparte da `make prepara`. Nella seconda sessione, prima del passo 5, `make riporta AMBIENTE=aws` rimette la coda della prima.
 
 A fine fase `make registro-togli` cancella le immagini: tra una sessione e l'altra restano, e occupano spazio a pagamento (pochi centesimi al mese).
 
@@ -55,11 +58,18 @@ Copie, risorse, sonde, tempi e configurazione dell'applicazione sono gli stessi:
 | Ingresso | porta 8080 del computer, verso il Service | ALB interno alla rete, direttamente verso i pod |
 | Copia pronta | quando risponde `/readyz` | quando risponde `/readyz` **e** anche l'ALB la considera pronta (*pod readiness gate*) |
 | Dischi | del nodo | EBS `gp3`, nella zona di `dati` |
+| JMeter e `run.py` | sul Mac | in un pod sul nodo `jmeter` |
+| Guasti | segnale da `docker exec` nel nodo | stesso segnale dal pod `nodo`, che vede i processi della macchina |
+
+**Il pod `nodo`** (`k8s/strumenti`) gira come root e vede i processi di tutta la macchina (`hostPID`): serve per il guasto e per leggere CPU e orologio. Non è privilegiato e non ha credenziali di Kubernetes.
+
+**La macchina di JMeter** nel cluster può accendere, riavviare e togliere V2 e V3 e leggere le misure (`permessi.yaml`); in AWS può solo leggere lo stato delle copie nell'ALB.
 
 ## Distruggere
 
 `make spegni` segue l'ordine giusto. **L'ordine conta:** ALB e dischi li crea Kubernetes, non `eksctl`; se si cancella prima il cluster possono restare accesi, e a pagamento.
 
+- Se dice che ci sono run non copiati, prima `make copia`. `make spegni SENZA_DATI=si` distrugge lo stesso.
 - Se si interrompe, si rilancia. Se il cluster non risponde più: `eksctl delete cluster -f cluster.yaml --wait`, poi `./pulizia.sh`; un bilanciatore o un disco che compare lì va tolto a mano.
 - **La sessione è finita solo quando `pulizia.sh` esce con 0.**
 
@@ -91,4 +101,4 @@ Guarda cluster EKS, pile CloudFormation, macchine, NAT gateway, bilanciatori, gr
 
 ## Provare senza AWS
 
-I manifest si provano su un cluster kind con le stesse etichette sui nodi: `make componenti` e `make v2` con `CONTESTO=kind-<nome>` e `IMMAGINE_APP=kintsugi:dev`. Restano fuori ALB, dischi EBS, registro e permessi di AWS.
+Manifest, permessi, guasti e reset si provano su un cluster kind con le stesse etichette sui nodi: `make componenti` e `make v2` con `CONTESTO=kind-<nome>`, `IMMAGINE_APP=kintsugi:dev` e `IMMAGINE_JMETER=kintsugi-jmeter:dev`. Restano fuori ALB, dischi EBS, registro e permessi di AWS.

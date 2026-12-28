@@ -1,5 +1,5 @@
 #!/bin/bash
-# Costruisce l'immagine per i nodi di AWS (processori x86) e la pubblica nel registro dell'account (ECR), issue #203.
+# Costruisce le immagini per i nodi di AWS (processori x86) e le pubblica nel registro dell'account (ECR), issue #203.
 #
 #   deploy/aws/immagini.sh        lo lancia `make immagini`; serve Docker acceso e l'accesso con `aws login`
 #
@@ -11,7 +11,7 @@ export AWS_PAGER=""
 REGIONE=${REGIONE:-eu-north-1}
 nascondi() { sed -E 's/[0-9]{12}/<account>/g'; }
 
-# L'immagine viene da un commit pubblicato: chi legge i risultati deve poter ritrovare il codice.
+# Le immagini e gli script dei run vengono dallo stesso commit, che la macchina di JMeter scarica da GitHub.
 if [ -n "$(git status --porcelain)" ]; then
   echo "errore: ci sono modifiche non salvate in un commit: le immagini non corrisponderebbero a nessun commit" >&2
   exit 1
@@ -19,7 +19,7 @@ fi
 COMMIT=$(git rev-parse HEAD)
 git fetch --quiet origin
 if [ -z "$(git branch --remotes --contains "$COMMIT")" ]; then
-  echo "errore: il commit $COMMIT non è su GitHub" >&2
+  echo "errore: il commit $COMMIT non è su GitHub: la macchina di JMeter non potrebbe scaricarlo" >&2
   exit 1
 fi
 
@@ -41,5 +41,6 @@ pubblica() {  # pubblica NOME CARTELLA VARIABILE
   echo "kintsugi/$1: $impronta"
 }
 pubblica app ../../app IMMAGINE_APP
+pubblica jmeter jmeter IMMAGINE_JMETER
 mv "$TMP/immagini.env" .locale/immagini.env
 echo "immagini del commit $COMMIT pubblicate"

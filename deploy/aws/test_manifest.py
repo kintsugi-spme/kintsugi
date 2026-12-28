@@ -74,8 +74,9 @@ def test_l_ingresso_porta_alle_copie_dell_api():
     assert service["selector"].items() <= api["metadata"]["labels"].items()
 
 
-def test_cio_che_resta_acceso_non_ha_l_etichetta_che_make_togli_cancella():
-    for oggetto in componi(AWS / "k8s" / "fisso").values():
+@pytest.mark.parametrize("cartella", ["fisso", "strumenti"])
+def test_cio_che_resta_acceso_non_ha_l_etichetta_che_make_togli_cancella(cartella):
+    for oggetto in componi(AWS / "k8s" / cartella).values():
         assert "app.kubernetes.io/part-of" not in oggetto["metadata"].get("labels", {})
 
 
@@ -85,3 +86,41 @@ def test_i_dischi_sono_gp3_predefiniti_e_spariscono_con_il_volume():
     assert (disco["parameters"]["type"], disco["reclaimPolicy"], disco["volumeBindingMode"]) == ("gp3", "Delete", "WaitForFirstConsumer")
     volumi = [o for (tipo, _), o in componi(AWS / "k8s" / "v3").items() if tipo == "PersistentVolumeClaim"]
     assert volumi and all("storageClassName" not in v["spec"] for v in volumi)  # usano la classe predefinita
+
+
+def test_jmeter_sta_da_solo_e_i_permessi_vanno_alla_sua_utenza():
+    strumenti = componi(AWS / "k8s" / "strumenti")
+    jmeter = modello(strumenti["Deployment", "jmeter"])
+    cluster = yaml.safe_load((AWS / "cluster.yaml").read_text(encoding="utf-8"))
+    nodo = next(g for g in cluster["managedNodeGroups"] if g["name"] == "jmeter")
+    assert jmeter["nodeSelector"] == nodo["labels"]
+    assert [(t["key"], t["value"], t["effect"]) for t in jmeter["tolerations"]] == [
+        (t["key"], t["value"], t["effect"]) for t in nodo["taints"]]
+    utenza = (strumenti["Deployment", "jmeter"]["metadata"]["namespace"], jmeter["serviceAccountName"])
+    legate = [(s["namespace"], s["name"]) for (tipo, _), o in strumenti.items() if tipo.endswith("RoleBinding") for s in o["subjects"]]
+    assert set(legate) == {utenza}
+    alb = [p for p in cluster["iam"]["podIdentityAssociations"] if (p["namespace"], p["serviceAccountName"]) == utenza]
+    azioni = [a for s in alb[0]["permissionPolicy"]["Statement"] for a in s["Action"]]
+    assert azioni == ["elasticloadbalancing:DescribeTargetHealth"]  # in AWS può solo leggere lo stato delle copie
+
+
+def test_il_pod_nel_nodo_vede_i_processi_ma_non_e_privilegiato():
+    nodo = modello(componi(AWS / "k8s" / "strumenti")["DaemonSet", "nodo"])
+    assert nodo["hostPID"] is True and nodo["automountServiceAccountToken"] is False
+    assert "privileged" not in nodo["containers"][0]["securityContext"]
+
+
+def test_la_macchina_di_jmeter_ha_solo_i_permessi_che_servono_ai_run():
+    ruoli = [o for (tipo, _), o in componi(AWS / "k8s" / "strumenti").items() if tipo in ("Role", "ClusterRole")]
+    regole = [r for o in ruoli for r in o["rules"]]
+    assert not any("*" in r[campo] for r in regole for campo in ("apiGroups", "resources", "verbs"))
+    risorse = {x for r in regole for x in r["resources"]}
+    assert not risorse & {"secrets", "serviceaccounts", "roles", "rolebindings", "clusterroles", "clusterrolebindings"}
+    # `make togli` cancella solo tipi su cui il ruolo ha il permesso: altrimenti la campagna si ferma al primo cambio di versione.
+    comando = next(r for r in (AWS / "Makefile").read_text(encoding="utf-8").splitlines() if "delete deployment," in r)
+    brevi = {"pvc": "persistentvolumeclaims"}
+    tolti = {brevi.get(t, t + "s") for t in comando.split("delete ")[1].split()[0].split(",")}
+    assert tolti <= {x for r in regole if "delete" in r["verbs"] for x in r["resources"]}
+    # E V2 e V3 non hanno altri tipi: quelli resterebbero accesi.
+    creati = {brevi.get(t.lower(), t.lower() + "s") for v in ("v2", "v3") for t, _ in componi(AWS / "k8s" / v)}
+    assert creati <= tolti

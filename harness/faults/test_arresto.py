@@ -7,6 +7,7 @@ nel diario: richiede kind e Docker.
 """
 
 import json
+import subprocess
 from datetime import datetime, timezone
 
 import pytest
@@ -522,3 +523,25 @@ def test_f4_senza_un_primario_di_cloudnativepg_resta_il_sigkill_a_postgres():
                                 orologio=iter([GUASTO, GUASTO + 0.004]).__next__)
     assert risultato["segnale"] == "SIGKILL" and "metodo" not in risultato
     assert risultato["riavviati_nello_stesso_pod"] is True and risultato["bersagli"][0]["processo"] == "postgres"
+
+
+# --- la shell nel pod, su AWS (#204) ---
+
+def test_il_pid_su_aws_si_cerca_in_proc(tmp_path):
+    """Il comando vero, su una /proc finta: due processi del container e uno di un altro; vale quello con PID 1 dentro."""
+    for pid, contenitore, dentro in ((100, "aaa", "1"), (200, "bbb", "7"), (300, "bbb", "1")):
+        d = tmp_path / str(pid)
+        d.mkdir()
+        (d / "cgroup").write_text(f"0::/../cri-containerd-{contenitore}.scope\n")
+        (d / "status").write_text(f"Name:\tx\nNSpid:\t{pid}\t{dentro}\n")
+    comando = arresto.ShellNelPod.comando_pid("bbb").replace("/proc/", f"{tmp_path}/")
+    uscita = subprocess.run(["sh", "-c", comando], capture_output=True, text=True, check=True).stdout
+    assert uscita == "300\n"
+    uscita = subprocess.run(["sh", "-c", comando.replace("bbb", "zzz")], capture_output=True, text=True, check=True).stdout
+    assert uscita == "\n"  # una riga anche se non c'è: chi legge non resta in attesa
+
+
+def test_senza_un_pod_sul_nodo_il_guasto_non_parte(monkeypatch):
+    monkeypatch.setattr(arresto.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0, "", ""))
+    with pytest.raises(arresto.ErroreGuasto, match="ce ne sono 0"):
+        arresto.ShellNelPod("ip-1", "kintsugi-aws")

@@ -397,3 +397,86 @@ def test_gli_argomenti_della_campagna_danno_in_run_py_lo_stesso_nome_di_run(test
     assert uscita.value.code == 0
     assert visti[0].id == campagna.piano_di_run(r, p).id == nome and visti[0].variante == variante
 
+
+
+# --- le sessioni su AWS (#204, report/piano-sessioni-aws.md) ---
+
+AWS = {"configurazioni": ["W1 V2", "F1 V3", "W2 V3"], "aws_giri": 4, "aws_giri_per_sessione": 2}
+
+
+def sessione(tmp_path, esecutore=None, seme=7, crea=True, **opzioni):
+    c = campagna.CampagnaAWS(tmp_path / "campagna.json", {**parametri(), "aws": AWS}, esecutore or Finto(), **opzioni)
+    c.crea(seme) if crea else c.apri()
+    return c
+
+
+def giri_di(c, numeri):
+    return [c.piano[n].ripetizione for n in numeri]
+
+
+def test_il_piano_vero_di_aws_ha_i_run_dei_documenti():
+    pytest.importorskip("yaml")  # in CI non c'è: la prova gira dove c'è PyYAML
+    veri = campagna.leggi_parametri()
+    piano = campagna.costruisci_piano_aws(veri["aws"])
+    sys.path.insert(0, str(campagna.RADICE / "docs" / "scripts"))
+    import parametri as documenti
+    assert len(piano) == documenti.valori()["aws_run_totali"]
+    assert all(campagna.perche_non_si_lancia(r, veri) is None for r in piano)
+
+
+def test_ogni_giro_ha_tutte_le_configurazioni_in_ordine_casuale(tmp_path):
+    c = sessione(tmp_path)
+    coda = c.stato["coda"]
+    assert giri_di(c, coda) == [1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4]
+    for i in range(0, 12, 3):
+        assert {c.piano[n].configurazione for n in coda[i:i + 3]} == set(AWS["configurazioni"])
+    piano = campagna.costruisci_piano_aws({**AWS, "aws_giri": 10})
+    ordine = campagna.mescola_a_giri(piano, 7)
+    assert ordine == campagna.mescola_a_giri(piano, 7) != campagna.mescola_a_giri(piano, 8)
+    configurazioni = {r.n: r.configurazione for r in piano}
+    assert len({tuple(configurazioni[n] for n in ordine[i:i + 3]) for i in range(0, 30, 3)}) > 1  # non sempre lo stesso ordine
+
+
+def test_una_sessione_fa_i_suoi_giri_e_la_seconda_riprende(tmp_path):
+    e = Finto()
+    assert sessione(tmp_path, e).blocco() == "sessione finita: fatti i giri 1, 2, 6 run in coda"
+    assert [r[0] for r in e.lanciati].count(0) == 1 and len(e.lanciati) == 7  # il run di controllo e due giri
+    seconda = Finto()
+    assert sessione(tmp_path, seconda, crea=False).blocco() == "campagna finita: la coda è vuota"
+    assert [r[2] for r in seconda.lanciati] == [0, 3, 3, 3, 4, 4, 4]
+
+
+def test_un_run_non_valido_torna_in_fondo_alla_sessione_e_non_dopo_l_altra(tmp_path):
+    c = sessione(tmp_path)
+    primo = c.stato["coda"][0]
+    c.e.esiti = {primo: [("completato con problemi", False)]}
+    c.blocco()
+    fatti = [r[0] for r in c.e.lanciati]
+    assert fatti[1] == primo and fatti[-1] == primo and len(fatti) == 8
+    assert giri_di(c, c.stato["coda"]) == [3, 3, 3, 4, 4, 4]
+
+
+def test_un_giro_comincia_solo_se_resta_il_tempo_per_finirlo(tmp_path):
+    # un run dura 6 minuti e cambiare versione 2: il primo giro è stimato 47 minuti, dal secondo conta quello fatto
+    assert "non resta il tempo per il giro 1" in sessione(tmp_path, ore=0.5).blocco()
+    altra = tmp_path / "altra"
+    c = sessione(altra, ore=1.0)
+    motivo = c.blocco()
+    assert motivo == "sessione finita: fatti i giri 1, 2, 6 run in coda"
+    terza = tmp_path / "terza"
+    lento = sessione(terza, Finto(durata_s=1200), ore=1.2)
+    assert "non resta il tempo per il giro 2" in lento.blocco()
+    assert giri_di(lento, lento.stato["coda"]) == [2, 2, 2, 3, 3, 3, 4, 4, 4]
+
+
+def test_su_aws_make_e_run_py_sono_quelli_di_aws(monkeypatch, tmp_path):
+    comandi = []
+    monkeypatch.setattr(campagna.subprocess, "run", lambda c, **k: comandi.append(c) or campagna.subprocess.CompletedProcess(c, 0))
+    r = campagna.costruisci_piano_aws(AWS)[0]
+    for piattaforma in ("aws", "locale"):
+        e = campagna.EsecutoreReale(parametri(), "x", piattaforma)
+        e.cartella_dati = tmp_path / "vuota"
+        e.accendi("V2")
+        e.esegui(r)
+    assert comandi[0][2].endswith("deploy/aws") and comandi[1][-2:] == ["--piattaforma", "aws"]
+    assert comandi[2][2].endswith("deploy/k8s") and "--piattaforma" not in comandi[3]

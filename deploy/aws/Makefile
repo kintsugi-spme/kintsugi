@@ -1,15 +1,23 @@
-# L'ambiente AWS (ambiente B): V2 e V3 su EKS (#203). Da questa cartella.
+# L'ambiente AWS (ambiente B): V2 e V3 su EKS (#203) e i run fuori dal Mac (#204). Da questa cartella.
 #
 # Dal computer, una volta per sessione:
-#   make immagini               costruisce l'immagine del commit e la pubblica nel registro dell'account
+#   make immagini               costruisce le immagini del commit e le pubblica nel registro dell'account
 #   make accendi CONFERMO=si    crea il cluster e ci mette tutto quello che serve. DA QUI SI PAGA: circa 0,57 USD l'ora
-#   make prepara                solo la seconda parte (si può ripetere): controller, dischi, ALB, osservabilità
+#   make prepara                solo la seconda parte (si può ripetere): controller, dischi, ALB, osservabilità, JMeter
 #   make spegni                 toglie tutto nell'ordine giusto, distrugge il cluster e controlla che non resti nulla
 #   make registro-togli         cancella le immagini dal registro, a fine fase
 #
+# I run, sempre dal computer: partono sulla macchina di JMeter e vanno avanti anche se il computer si spegne.
+#   make prova-generale         un giro completo in data/aws-prova; non conta come misura
+#   make sessione ORE=4.5       il run di controllo e i giri della sessione in data/aws (GIRI=n per un altro numero)
+#   make segui                  quello che scrive la campagna; Ctrl-C smette di guardare, non ferma i run
+#   make copia AMBIENTE=aws     copia i dati sul computer e controlla la somma
+#   make riporta AMBIENTE=aws   su un cluster nuovo, prima della seconda sessione: rimette la coda della prima
+#
 # Per provare una cosa a mano:
 #   make v2 | make v3           la versione da zero, come in deploy/k8s
-#   make togli                  toglie la versione accesa, dati compresi; ALB e osservabilità restano
+#   make togli                  toglie la versione accesa, dati compresi; ALB, osservabilità e JMeter restano
+#   make entra                  una shell sulla macchina di JMeter
 #
 # Comandi, costi e differenze dal locale: README.md.
 
@@ -21,12 +29,13 @@ PYTHON  ?= python3
 export KUBECONFIG := $(CURDIR)/$(LOCALE)/kubeconfig:$(HOME)/.kube/config
 CONTESTO ?= kintsugi-aws
 KUBECTL := kubectl --context $(CONTESTO)
-# IMMAGINE_APP: la scrive immagini.sh.
+# IMMAGINE_APP e IMMAGINE_JMETER: le scrive immagini.sh; sulla macchina di JMeter arrivano dall'ambiente.
 -include $(LOCALE)/immagini.env
 export AWS_PAGER :=
 
 # I manifest dicono `kintsugi:dev`, come in locale: qui si mette l'indirizzo vero, che non può stare nel repository.
-METTI_IMMAGINI = sed -e 's|image: kintsugi:dev|image: $(IMMAGINE_APP)|'
+METTI_IMMAGINI = sed -e 's|image: kintsugi:dev|image: $(IMMAGINE_APP)|' -e 's|image: kintsugi-jmeter:dev|image: $(IMMAGINE_JMETER)|' \
+	-e 's|value: kintsugi:dev|value: $(IMMAGINE_APP)|'
 NASCONDI = sed -E 's/[0-9]{12}/<account>/g'
 
 immagini:
@@ -68,7 +77,10 @@ componenti: immagini-pronte
 	$(PYTHON) ../k8s/parametri.py >/dev/null
 	$(KUBECTL) label namespace default elbv2.k8s.aws/pod-readiness-gate-inject=enabled --overwrite
 	$(KUBECTL) apply -k ../k8s/osservabilita >/dev/null
+	$(KUBECTL) kustomize k8s/strumenti | $(METTI_IMMAGINI) | $(KUBECTL) apply -f - >/dev/null
 	$(KUBECTL) -n osservabilita wait --for=condition=Available deployment --all --timeout=300s
+	$(KUBECTL) -n strumenti rollout status daemonset/nodo --timeout=300s
+	$(KUBECTL) -n strumenti rollout status deployment/jmeter --timeout=600s
 
 immagini-pronte:
 	@test -n "$(IMMAGINE_APP)" || { echo "errore: mancano le immagini: make immagini"; exit 1; }
@@ -91,12 +103,35 @@ v2 v3: immagini-pronte
 	$(KUBECTL) get pods -o wide -L kintsugi/versione
 	@echo "$@ pronta"
 
-# I tipi di V2 e V3, scritti per esteso.
+# I tipi di V2 e V3, scritti per esteso: la macchina di JMeter ha i permessi solo su questi.
 togli:
 	$(KUBECTL) delete deployment,replicaset,pod,service,pvc,configmap -l $(ETICHETTA) --ignore-not-found --wait
 
+entra:
+	$(KUBECTL) -n strumenti exec -it deployment/jmeter -- bash
+
+# I run: avvia-campagna.sh li lascia andare da soli sulla macchina di JMeter.
+SULLA_MACCHINA := $(KUBECTL) -n strumenti exec deployment/jmeter -- bash
+AVVIA := $(SULLA_MACCHINA) /lavoro/kintsugi/deploy/aws/jmeter/avvia-campagna.sh
+prova-generale:
+	$(AVVIA) --ambiente aws-prova --giri 1
+
+sessione:
+	@test -n "$(ORE)" || { echo "errore: quante ore ci sono per i run? make sessione ORE=4.5"; exit 1; }
+	$(AVVIA) --ambiente aws --ore $(ORE) $(if $(GIRI),--giri $(GIRI))
+
+segui:
+	$(SULLA_MACCHINA) -c 'tail -n 30 -f /lavoro/campagna.log'
+
+copia riporta:
+	@test -n "$(AMBIENTE)" || { echo "errore: quale cartella di data/? make $@ AMBIENTE=aws"; exit 1; }
+	KUBECTL="$(KUBECTL)" $(PYTHON) dati.py $@ $(AMBIENTE)
+
 # L'ordine conta: ALB e dischi li crea Kubernetes, non eksctl. Se il cluster sparisse prima, resterebbero accesi.
+# Prima di tutto: i dati sono al sicuro? Con SENZA_DATI=si non si controlla (cluster rotto, o niente da salvare).
 spegni: kubeconfig
+	@[ "$(SENZA_DATI)" = si ] || KUBECTL="$(KUBECTL)" $(PYTHON) dati.py controlla \
+		|| { echo "Per distruggere lo stesso: make spegni SENZA_DATI=si"; exit 1; }
 	@$(MAKE) --no-print-directory togli
 	$(KUBECTL) delete -f k8s/fisso/ingresso.yaml --ignore-not-found --wait --timeout=300s
 	$(KUBECTL) delete pvc --all --all-namespaces --wait --timeout=180s
@@ -106,6 +141,7 @@ spegni: kubeconfig
 
 registro-togli:
 	-aws ecr delete-repository --region $(REGIONE) --repository-name kintsugi/app --force >/dev/null
+	-aws ecr delete-repository --region $(REGIONE) --repository-name kintsugi/jmeter --force >/dev/null
 	./pulizia.sh
 
-.PHONY: immagini accendi kubeconfig controller prepara componenti immagini-pronte v2 v3 togli spegni registro-togli
+.PHONY: immagini accendi kubeconfig controller prepara componenti immagini-pronte v2 v3 togli entra prova-generale sessione segui copia riporta spegni registro-togli

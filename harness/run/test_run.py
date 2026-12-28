@@ -570,7 +570,8 @@ def test_il_reset_vero_accende_i_worker_della_variante(monkeypatch):
     viste = []
 
     class ResetFinto:
-        def __init__(self, kubectl, versione, ingresso):
+        def __init__(self, kubectl, versione, ingresso, per_zona):
+            assert per_zona is False  # in locale le copie dell'API stanno sul nodo `calcolo`
             viste.append(versione)
 
         def esegui(self):
