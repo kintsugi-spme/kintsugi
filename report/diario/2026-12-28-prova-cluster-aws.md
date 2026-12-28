@@ -1,6 +1,6 @@
 # 2026-12-28 — Prova del cluster AWS: creato, usato e distrutto
 
-**Chi:** Gianmarco · **Fase:** F6 · **Durata:** 2 h · **Issue:** #111 · **PR:** da aprire
+**Chi:** Gianmarco · **Fase:** F6 · **Durata:** 2 h · **Issue:** #111 · **PR:** #208
 
 ## Cosa e perché
 
