@@ -4,7 +4,7 @@
 
 ## Cosa e perché
 
-La #111 chiede di creare il cluster con il file della #109, guardarlo funzionare e distruggerlo, per scoprire limiti, permessi e costi prima delle sessioni di M6. Il cluster è stato acceso il 28/12 dalle 13:16 alle 13:55, a Stoccolma, sul piano gratuito: due nodi `m7i-flex.large`, Kubernetes 1.37.
+La #111 chiede di creare il cluster con il file della #109, guardarlo funzionare e distruggerlo, per scoprire limiti e permessi prima delle sessioni di M6. I costi si trattano nella #112. Il cluster è stato acceso il 28/12 dalle 13:16 alle 13:55, a Stoccolma, sul piano gratuito: due nodi `m7i-flex.large`, Kubernetes 1.37.
 
 ## Risultato
 
@@ -20,8 +20,6 @@ La #111 chiede di creare il cluster con il file della #109, guardarlo funzionare
 | `eksctl delete cluster --wait` | **834 s** (13 min 54 s) | codice 0; circa 9 minuti per togliere i due nodi |
 | Script di pulizia (#110) | | codice 1 a cluster acceso (18 risorse, 24 con l'ALB), **codice 0** alla fine |
 
-**Costo.** Il costo reale non è ancora disponibile: il 28/12 alle 14:07 Cost Explorer non mostrava nessuna voce. Con i prezzi di listino la stima è sotto 0,25 USD. I crediti sono passati da 120 a 140 USD, perché accendere la prima macchina è una delle attività che AWS premia con 20 USD.
-
 **Criteri della issue:**
 
 | Criterio | Esito |
@@ -30,7 +28,7 @@ La #111 chiede di creare il cluster con il file della #109, guardarlo funzionare
 | 2. Disco EBS e ALB creati e tolti prima del cluster | **soddisfatto** |
 | 3. Distruzione finita e pulizia con codice 0 | **soddisfatto** |
 | 4. Pulizia con codice 1 a cluster acceso | **soddisfatto** |
-| 5. Tempi, costo reale, permessi o quote mancanti | **manca il costo reale** |
+| 5. Tempi, permessi o quote mancanti | **soddisfatto** |
 | 6. Limiti nella tabella degli strumenti | **soddisfatto** |
 
 ## Problemi e limiti
