@@ -85,7 +85,7 @@ Progettare e scrivere le previsioni (M1) → costruire l'app (M2) → portarla s
 **Fatto quando:** ogni configurazione ha il numero previsto di run validi e ogni run supera il controllo di coerenza.
 
 ### F6 — Fase AWS · prova in S10, sessioni in S11 · ~40 h · → M3b, M6
-**Account (da aprire prima della prova):** account AWS con autenticazione a due fattori, utente non amministratore e allarme di budget attivo. Il piano gratuito di un account nuovo potrebbe non includere EKS: alla creazione scegliere il piano Paid e verificare i servizi inclusi.
+**Account (aperto il 28/12/2026):** account AWS sul piano gratuito, che include EKS e non addebita nulla: a crediti finiti l'account si ferma. Allarme di budget attivo. Il piano prevedeva l'accesso con due fattori, un utente non amministratore e il piano Paid: le differenze e i motivi sono nella voce di diario [2026-12-28-account-aws](diario/2026-12-28-account-aws.md) (#108).
 **Prova (S10, dopo M5):** creare e distruggere il cluster con infrastruttura come codice (eksctl, D0009) per scoprire limiti, permessi e costi reali.
 **Prima delle sessioni:** manifest parametrizzati, tabella dei parametri allineata (ALB compreso), piano delle 2-3 sessioni, previsione del guasto F6 se si decide di eseguirlo (scritta e committata prima del primo run). Si fanno solo se confermate a M5.
 **Sessioni:** EKS su 2-3 zone, ALB con pod readiness gate, DB e broker in una zona, JMeter su EC2 nella stessa regione · V2 e V3 con W1 e il guasto F1 (e F6, facoltativo); V3 anche con i guasti F2 e F3 e, senza guasti, con W2.
