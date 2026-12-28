@@ -8,7 +8,7 @@
 #  3. Le macro non si usano dove il testo è congelato o è storia: previsioni, schede delle
 #     decisioni, storico delle revisioni (scheda-documento) e diario.
 #  4. Il nome di una chiave non si cambia alla leggera: lo usano i documenti.
-#  5. run_totali e budget_errore_minuti non si scrivono qui: li calcola lo script.
+#  5. run_totali, aws_run_totali e budget_errore_minuti non si scrivono qui: li calcola lo script.
 #
 # STATO: i numeri di questo file sono già collegati ai documenti (\parametro{chiave} nei .tex,
 # marcatori <!-- num:chiave --> nei Markdown). Le chiavi che nel testo sono scritte in parole
@@ -187,3 +187,17 @@ keda:
   # La soglia qui sotto è approvata da Francesco il 02/12/2026 (D0023 accettata).
   soglia_ordini_per_worker: 35           # capacita.mu1_ordini_s (17,7) x soglia_secondi_di_lavoro_per_worker (2 s) = 35,4, per difetto (D0023); in F3 era 40 (mu1 = 20, la stima)
   attesa_prima_di_togliere_s: 60         # il predefinito è 300 s
+
+# --- Sessioni AWS (M6) ----------------------------------------------------------------
+# Il piano completo, con i motivi: report/piano-sessioni-aws.md (issue #202). aws_run_totali non si scrive: lo calcola lo script
+# (aws_giri x numero di configurazioni). Carichi, tempi dei run e sonde sono quelli del locale, qui sopra.
+aws:
+  configurazioni: ["W1 V2", "W1 V3", "F1 V2", "F1 V3", "F2 V3", "F3 V3", "W2 V3"]
+  aws_giri: 10                           # un giro = un run per configurazione, in ordine casuale dentro il giro
+  aws_giri_per_sessione: 5
+  aws_nodi: 3                            # uno per zona; la macchina di JMeter è a parte
+  # Controlli di salute dell'ALB: i predefiniti dell'AWS Load Balancer Controller, scritti in modo esplicito e fissati prima dei run.
+  alb_controllo_ogni_s: 15
+  alb_controllo_timeout_s: 5
+  alb_fallimenti_di_fila: 2              # per togliere una copia
+  alb_successi_di_fila: 2                # per rimetterla

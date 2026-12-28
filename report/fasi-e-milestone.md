@@ -87,8 +87,8 @@ Progettare e scrivere le previsioni (M1) → costruire l'app (M2) → portarla s
 ### F6 — Fase AWS · prova in S10, sessioni in S11 · ~40 h · → M3b, M6
 **Account (aperto il 28/12/2026):** account AWS sul piano gratuito, che include EKS e non addebita nulla: a crediti finiti l'account si ferma. Allarme di budget attivo. Il piano prevedeva l'accesso con due fattori, un utente non amministratore e il piano Paid: le differenze e i motivi sono nella voce di diario [2026-12-28-account-aws](diario/2026-12-28-account-aws.md) (#108).
 **Prova (S10, dopo M5):** creare e distruggere il cluster con infrastruttura come codice (eksctl, D0009) per scoprire limiti, permessi e costi reali.
-**Prima delle sessioni:** manifest parametrizzati, tabella dei parametri allineata (ALB compreso), piano delle 2-3 sessioni, previsione del guasto F6 se si decide di eseguirlo (scritta e committata prima del primo run). Si fanno solo se confermate a M5.
-**Sessioni:** EKS su 2-3 zone, ALB con pod readiness gate, DB e broker in una zona, JMeter su EC2 nella stessa regione · V2 e V3 con W1 e il guasto F1 (e F6, facoltativo); V3 anche con i guasti F2 e F3 e, senza guasti, con W2.
+**Prima delle sessioni:** manifest parametrizzati, tabella dei parametri allineata (ALB compreso), piano delle 2-3 sessioni, previsione del guasto F6 se si decide di eseguirlo (scritta e committata prima del primo run). Si fanno solo se confermate a M5: confermate, il piano è in [piano-sessioni-aws.md](piano-sessioni-aws.md) (#202), senza il guasto F6.
+**Sessioni:** EKS su 2-3 zone, ALB con pod readiness gate, DB e broker in una zona, JMeter su EC2 nella stessa regione · V2 e V3 con W1 e il guasto F1; V3 anche con i guasti F2 e F3 e, senza guasti, con W2.
 **Dopo ogni sessione:** distruggere tutto e verificare che non restino risorse a pagamento (load balancer, NAT gateway, volumi, IP elastici).
 **Fatto quando:** risultati per RQ6 raccolti con la tabella delle differenze tra ambienti, console AWS pulita, costi annotati.
 

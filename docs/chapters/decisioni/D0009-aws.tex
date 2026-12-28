@@ -24,4 +24,11 @@ I due ambienti usano la stessa versione di Kubernetes e le sessioni usano sempre
 \end{itemize}
 Il limite sulle istanze è uno di quelli per cui D0028 prevede di riaprire la decisione sulle sessioni dopo la prova.
 
+\textbf{Aggiornamento del 28/12/2026 (issue \#202): macchina delle sessioni di M6.} Si usano le \texttt{m7i-flex.large} anche per le misure: tre nodi, uno per zona, e una macchina per JMeter. È una deroga al criterio delle prestazioni fisse, accettata per restare sul piano gratuito: quello a pagamento darebbe le \texttt{m5}, ma non si può annullare e apre alla possibilità di una spesa.
+\begin{itemize}
+  \item \textbf{Il limite.} AWS garantisce il 40\,\% della CPU e promette il 100\,\% per il 95\,\% del tempo su 24~ore; un uso alto e prolungato può abbassare la velocità massima. Non sono \emph{burstable} con crediti di CPU, come le \texttt{t3}, ma nemmeno a prestazioni fisse.
+  \item \textbf{Come lo si controlla.} Ogni run registra la CPU dei nodi e della macchina di JMeter, compresa la quota tolta da AWS. Prima delle sessioni una prova generale verifica che V2 e V3 reggano i carichi, con la CPU media di ogni nodo sotto il 70\,\%; se non passa, la scelta si riapre.
+  \item \textbf{Nei risultati} il limite si dichiara tra le differenze dei due ambienti.
+\end{itemize}
+
 \end{decisione}

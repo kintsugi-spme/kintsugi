@@ -25,7 +25,7 @@ Di costrutto & Un generatore a modello chiuso smetterebbe di inviare durante il 
 Di costrutto & Un pod ``pronto'' non significa servizio ripristinato & Ripristino come 5~s consecutivi disponibili in accettazione e completamento \\
 Di costrutto & L'orologio di Docker e quello del computer non coincidono, e lo scarto cambia nel tempo & Ogni misura usa istanti di un solo orologio; lo scarto si controlla a ogni guasto \\
 Di costrutto & L'istante del guasto è noto solo con un margine che va da pochi millisecondi a oltre cento su un computer carico & Il margine si misura a ogni guasto e si dichiara accanto al fermo \\
-Esterna & In locale i nodi sono container sullo stesso hardware: la perdita di un nodo è simulata & Parte degli esperimenti ripetuta su AWS (RQ6); la perdita di un nodo solo se si esegue il guasto F6, facoltativo \\
+Esterna & In locale i nodi sono container sullo stesso hardware: la perdita di un nodo è simulata & Parte degli esperimenti ripetuta su AWS (RQ6); la perdita di un nodo non si prova (il guasto F6 non si esegue) \\
 Esterna & Il servizio è molto più semplice di uno reale & Le conclusioni riguardano i meccanismi (rilevamento, riparazione, smaltimento), non i valori assoluti \\
 Esterna & Il control plane di Kubernetes è unico e funge anche da punto d'ingresso & Non viene mai guastato; in produzione sarebbe replicato \\
 Delle conclusioni & Un risultato singolo può essere casuale & 10 ripetizioni per i run con guasto; intervalli di confidenza bootstrap \\
