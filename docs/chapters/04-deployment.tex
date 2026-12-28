@@ -57,12 +57,12 @@ Tutti i nodi usano l'immagine \texttt{kindest/node:v1.37.0}, quindi Kubernetes 1
 \section{Ambiente B -- AWS}
 \label{sec:aws}
 
-Una parte degli esperimenti (V2 e V3 con il carico W1 e il guasto F1; V3 anche con i guasti F2 e F3 e, senza guasti, con il carico W2) si ripete su AWS, con macchine reali distribuite su zone di disponibilità diverse. Il guasto F6 (perdita di un nodo) è facoltativo anche su AWS: si esegue solo se c'è tempo, con una previsione scritta e registrata su Git prima del primo run. I servizi usati sono:
+Una parte degli esperimenti (V2 e V3 con il carico W1 e il guasto F1; V3 anche con i guasti F2 e F3 e, senza guasti, con il carico W2) si ripete su AWS, con macchine reali distribuite su zone di disponibilità diverse. Sono \parametro{aws_run_totali}~run in due sessioni: \parametro{aws_giri}~giri in cui ogni configurazione si esegue una volta, in ordine casuale. Il guasto F6 (perdita di un nodo) non si esegue su AWS (D0028). I servizi usati sono:
 
 \begin{description}
   \item[EKS] il control plane di Kubernetes, gestito da AWS.
-  \item[EC2] le macchine virtuali: tre nodi per il sistema, una per JMeter nella stessa regione.
-  \item[ALB] il bilanciatore di carico, con \textit{pod readiness gate}: un pod riceve traffico solo quando anche l'ALB lo considera pronto.
+  \item[EC2] le macchine virtuali: tre nodi per il sistema, una per JMeter nella stessa regione. Sono \texttt{m7i-flex.large}, che non garantiscono la CPU piena in modo continuo: ogni run registra la CPU dei nodi (D0009).
+  \item[ALB] il bilanciatore di carico, con \textit{pod readiness gate}: un pod riceve traffico solo quando anche l'ALB lo considera pronto. Controlla ogni copia ogni \parametro{alb_controllo_ogni_s}~s e la toglie dopo \parametro{alb_fallimenti_di_fila}~fallimenti di fila, i valori predefiniti del suo controller.
   \item[EBS] i dischi di rete di database e broker, nella stessa zona dei loro pod.
 \end{description}
 

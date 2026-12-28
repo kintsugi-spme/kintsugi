@@ -97,6 +97,7 @@ def valori():
     raccogli_numeri(dati, trovati)
     calcolati = {
         "run_totali": sum(g["ripetizioni"] * len(g["configurazioni"]) for g in dati["matrice"]),
+        "aws_run_totali": trovati["aws_giri"] * len(dati["aws"]["configurazioni"]),
         "budget_errore_minuti": round(
             trovati["finestra_giorni"] * 24 * 60 * (100 - trovati["obiettivo_percentuale"]) / 100, 1
         ),

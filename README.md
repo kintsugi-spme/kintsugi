@@ -143,6 +143,7 @@ kintsugi/
 ├── data/                 # risultati dei run (non versionati)
 ├── docs/                 # documento di architettura (LaTeX → PDF)
 └── report/
+    ├── piano-sessioni-aws.md
     ├── fasi-e-milestone.md
     ├── diario/           # diario delle operazioni
     ├── diagrammi/        # grafici dei risultati
