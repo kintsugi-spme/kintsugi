@@ -66,7 +66,7 @@ Una parte degli esperimenti (V2 e V3 con il carico W1 e il guasto F1; V3 anche c
   \item[EBS] i dischi di rete di database e broker, nella stessa zona dei loro pod.
 \end{description}
 
-Regione (Stoccolma, \texttt{eu-north-1}), famiglia di istanze (a prestazioni fisse), versione di Kubernetes (1.37, come in locale) e strumento di creazione del cluster (\texttt{eksctl}) sono fissati in D0009. La prova di M3b usa istanze \texttt{m7i-flex.large}, ammesse dal piano gratuito, che rifiuta le \texttt{m5}; il tipo per le sessioni si sceglie dopo la prova.
+Regione (Stoccolma, \texttt{eu-north-1}), tipo di istanza, versione di Kubernetes (1.37, come in locale) e strumento di creazione del cluster (\texttt{eksctl}) sono fissati in D0009, che spiega anche perché si usano le \texttt{m7i-flex.large} e non macchine a prestazioni fisse.
 
 \begin{figure}[htbp]
 \centering
@@ -95,4 +95,4 @@ Regione (Stoccolma, \texttt{eu-north-1}), famiglia di istanze (a prestazioni fis
 \label{fig:deploy-aws}
 \end{figure}
 
-\paragraph{Costi.} La stima per l'intera fase AWS è di circa 15--20 dollari, che si prevede di coprire con i crediti di un account nuovo (da verificare alla creazione dell'account, perché il piano gratuito potrebbe non includere EKS). L'account si apre prima della prova (M3b). Il rischio principale è lasciare risorse accese: prima della prova si attiva un allarme di budget e ogni sessione termina con la distruzione del cluster e la verifica che non restino load balancer, volumi o indirizzi IP a pagamento.
+\paragraph{Costi.} Un cluster di sessione (quattro macchine, control plane, ALB, dischi e indirizzi pubblici) costa di listino circa 0,57~USD l'ora. I consumi fatturati per le due accensioni del 28/12 confermano i prezzi: 0,75~USD, cioè circa tre quarti del conto fatto sul tempo totale di accensione, perché durante la creazione e la distruzione non tutto è ancora, o più, a pagamento. Una sessione dura circa 4~ore e mezza, creazione e distruzione comprese: circa 2,6~USD. L'intera fase AWS, con la prova, la prova generale e due sessioni, costa quindi circa 6~USD, sotto i 15--20~USD stimati all'inizio. Tutto è coperto dai crediti del piano gratuito, che include EKS e, finiti i crediti, si ferma senza addebiti. Il rischio principale è lasciare risorse accese, e l'allarme di budget non lo vede, perché conta la spesa al netto dei crediti: per questo ogni sessione termina con la distruzione del cluster e con uno script che controlla che non resti nulla a pagamento.

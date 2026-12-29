@@ -31,4 +31,12 @@ Il limite sulle istanze è uno di quelli per cui D0028 prevede di riaprire la de
   \item \textbf{Nei risultati} il limite si dichiara tra le differenze dei due ambienti.
 \end{itemize}
 
+\textbf{Aggiornamento del 29/12/2026 (issue \#112): i punti lasciati alla prova di M3b sono chiusi.}
+\begin{itemize}
+  \item \textbf{Tipo di istanza:} \texttt{m7i-flex.large} per tutte le sessioni. La prova generale del 28/12 è passata: la CPU media del nodo più carico è rimasta sotto l'11\,\%, contro il 70\,\% oltre il quale la scelta si sarebbe riaperta, e la quota tolta da AWS è stata lo 0,01\,\%.
+  \item \textbf{NAT gateway:} disattivato, come deciso con la \#109; il cluster ha funzionato senza.
+  \item \textbf{Componenti aggiuntivi:} driver EBS e AWS Load Balancer Controller, provati con V2 e V3. Il controller va installato a cluster finito e riavviato dopo ogni installazione.
+  \item \textbf{Prezzo:} di listino circa 0,57~USD l'ora per il cluster di una sessione. I consumi fatturati il 28/12 hanno esattamente i prezzi unitari del listino di Stoccolma: 0,10175~USD l'ora per macchina, 0,10 per il control plane, 0,005 per indirizzo. Le due accensioni di quel giorno sono costate 0,75~USD in tutto, coperti dai crediti.
+\end{itemize}
+
 \end{decisione}
