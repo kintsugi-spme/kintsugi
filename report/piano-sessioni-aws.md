@@ -84,7 +84,7 @@ Se un punto non passa ci si ferma e si decide insieme, prima di misurare. I dati
 
 ## Tempi e costi
 
-Prezzi di listino di Stoccolma, letti il 28/12/2026. **Il costo reale della prova non è ancora disponibile:** si confronta con questa stima nella #112.
+Prezzi di listino di Stoccolma, letti il 28/12/2026. **Confermati dai consumi del 28/12** (#112): i prezzi unitari fatturati sono questi, e le due accensioni di quel giorno sono costate 0,75 USD.
 
 | Voce | USD l'ora |
 |---|---|
@@ -106,4 +106,4 @@ Prezzi di listino di Stoccolma, letti il 28/12/2026. **Il costo reale della prov
 | Distruggere il cluster | 14 | misurato il 28/12 |
 | **Totale** | **298 (circa 5 ore)** | |
 
-Una sessione costa 5 ore × 0,571 = circa 2,8 USD; la prova generale (circa 2 ore e mezza) circa 1,5 USD. In tutto circa 7 USD, sotto i 20 USD oltre i quali D0028 si riapre. I run da rifare non sono contati.
+Una sessione costa 5 ore × 0,571 = circa 2,8 USD; la prova generale (circa 2 ore e mezza) circa 1,5 USD. In tutto circa 7 USD, sotto i 20 USD oltre i quali D0028 si riapre. I run da rifare non sono contati. Con i tempi della prima sessione (circa 4 ore e mezza) il conto scende a circa 2,6 USD a sessione e circa 6 USD in tutto (#112).
