@@ -1,6 +1,6 @@
 # 2026-12-29 — Costi reali di AWS e verifica di M3b
 
-**Chi:** Gianmarco · **Fase:** F6 · **Durata:** 2 h · **Issue:** #112 · **PR:** da aprire
+**Chi:** Gianmarco · **Fase:** F6 · **Durata:** 2 h · **Issue:** #112 · **PR:** #212
 
 ## Cosa e perché
 
