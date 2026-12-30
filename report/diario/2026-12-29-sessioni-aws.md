@@ -1,6 +1,6 @@
 # 2026-12-29 — Le due sessioni AWS: 70 run validi su 70
 
-**Chi:** Gianmarco · **Fase:** F6 · **Durata:** 3 h · **Issue:** #205 · **PR:** da aprire
+**Chi:** Gianmarco · **Fase:** F6 · **Durata:** 3 h · **Issue:** #205 · **PR:** #213
 
 ## Cosa e perché
 
