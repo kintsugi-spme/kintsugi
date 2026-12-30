@@ -106,4 +106,4 @@ Prezzi di listino di Stoccolma, letti il 28/12/2026. **Confermati dai consumi de
 | Distruggere il cluster | 14 | misurato il 28/12 |
 | **Totale** | **298 (circa 5 ore)** | |
 
-Una sessione costa 5 ore × 0,571 = circa 2,8 USD; la prova generale (circa 2 ore e mezza) circa 1,5 USD. In tutto circa 7 USD, sotto i 20 USD oltre i quali D0028 si riapre. I run da rifare non sono contati. Con i tempi della prima sessione (circa 4 ore e mezza) il conto scende a circa 2,6 USD a sessione e circa 6 USD in tutto (#112).
+Una sessione costa 5 ore × 0,571 = circa 2,8 USD; la prova generale (circa 2 ore e mezza) circa 1,5 USD. In tutto circa 7 USD, sotto i 20 USD oltre i quali D0028 si riapre. I run da rifare non sono contati. Con i tempi della prima sessione (circa 4 ore e mezza) il conto scende a circa 2,6 USD a sessione e circa 6 USD in tutto (#112). **Costo reale:** 4,35 USD per le due sessioni, 5,2 USD per tutta la fase ([diario](diario/2026-12-29-sessioni-aws.md), #205).
