@@ -1,6 +1,6 @@
 # 2026-12-29 — RQ6: che cosa si ripete su AWS
 
-**Chi:** Gianmarco · **Fase:** F6 · **Durata:** 3 h · **Issue:** #206 · **PR:** da aprire
+**Chi:** Gianmarco · **Fase:** F6 · **Durata:** 3 h · **Issue:** #206 · **PR:** #214
 
 ## Cosa e perché
 
